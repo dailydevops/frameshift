@@ -104,7 +104,15 @@
   </ItemGroup>
   <ItemGroup Label="Test framework metadata, compile-time only">
     <PackageReference Include="MSTest.TestFramework" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
-    <PackageReference Include="NUnit" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
+    <!-- NUnit 5 ships no assets for net6.0 and net7.0, so those two targets keep the last release that does. -->
+    <PackageReference Include="NUnit" Condition=" '$(TargetFramework)' != 'net6.0' and '$(TargetFramework)' != 'net7.0' " PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
+    <PackageReference
+      Include="NUnit"
+      Condition=" '$(TargetFramework)' == 'net6.0' or '$(TargetFramework)' == 'net7.0' "
+      VersionOverride="4.6.1"
+      PrivateAssets="all"
+      ExcludeAssets="build;buildTransitive;analyzers"
+    />
     <PackageReference Include="xunit.core" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
     <PackageReference Include="xunit.v3.core" Condition=" '$(_HasXunitV3)' == 'true' " PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
   </ItemGroup>
