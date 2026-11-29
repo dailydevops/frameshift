@@ -89,27 +89,26 @@ internal sealed class ExecutionCliOptions
     /// <summary>
     /// The usage text printed on a parse failure or an explicit <c>--help</c>.
     /// </summary>
-    public static string Usage =>
-        $"""
-            Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
+    public static string Usage => $"""
+        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
 
-              {TestOutputFlag}         The build output directory of the test project (contains the test
-                                       assembly, the production assembly and every dependency of both).
-              {ProductionAssemblyFlag}       The file name of the production assembly inside that directory,
-                                       e.g. MyApp.dll. Recompiled fresh from --source; the copy already in
-                                       the output directory is never read.
-              {TestAssemblyFlag}             The file name of the test assembly inside that directory.
-              {SourceFlag}              A production source file to compile and generate mutations from.
-                                       Repeatable.
-              {TimeoutFlag}    How long to wait for the test host of a single mutant before it is
-                                       killed and the mutant is reported as timed out. Defaults to {DefaultTimeoutSeconds}.
-              {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
-                                       '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
-              {ReportPathFlag}        The file the end-of-run report is written to. Required for
-                                       '{HtmlReportFormatValue}'; optional for '{ConsoleReportFormatValue}' and '{MarkdownReportFormatValue}', which write
-                                       to the console when omitted; ignored for '{GitHubSummaryReportFormatValue}', which always
-                                       appends to the file named by the GITHUB_STEP_SUMMARY environment variable.
-            """;
+          {TestOutputFlag}         The build output directory of the test project (contains the test
+                                   assembly, the production assembly and every dependency of both).
+          {ProductionAssemblyFlag}       The file name of the production assembly inside that directory,
+                                   e.g. MyApp.dll. Recompiled fresh from --source; the copy already in
+                                   the output directory is never read.
+          {TestAssemblyFlag}             The file name of the test assembly inside that directory.
+          {SourceFlag}              A production source file to compile and generate mutations from.
+                                   Repeatable.
+          {TimeoutFlag}    How long to wait for the test host of a single mutant before it is
+                                   killed and the mutant is reported as timed out. Defaults to {DefaultTimeoutSeconds}.
+          {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
+                                   '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
+          {ReportPathFlag}        The file the end-of-run report is written to. Required for
+                                   '{HtmlReportFormatValue}'; optional for '{ConsoleReportFormatValue}' and '{MarkdownReportFormatValue}', which write
+                                   to the console when omitted; ignored for '{GitHubSummaryReportFormatValue}', which always
+                                   appends to the file named by the GITHUB_STEP_SUMMARY environment variable.
+        """;
 
     /// <summary>
     /// Parses the command-line arguments of a mutation run.
