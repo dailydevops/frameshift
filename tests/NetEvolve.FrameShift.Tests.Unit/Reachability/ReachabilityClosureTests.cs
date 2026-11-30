@@ -709,7 +709,7 @@ public class ReachabilityClosureTests
     }
 
     private static TestSurfaceManifest Manifest(params string[] referencedMemberIds) =>
-        new TestSurfaceManifest([], ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds));
+        new TestSurfaceManifest([], referencedMemberIds.ToImmutableHashSet(StringComparer.Ordinal));
 
     private static ImmutableDictionary<string, ImmutableHashSet<string>> References(
         params (string TestId, string[] ReferencedMemberIds)[] tests
@@ -719,7 +719,7 @@ public class ReachabilityClosureTests
 
         foreach (var (testId, referencedMemberIds) in tests)
         {
-            builder[testId] = ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds);
+            builder[testId] = referencedMemberIds.ToImmutableHashSet(StringComparer.Ordinal);
         }
 
         return builder.ToImmutable();

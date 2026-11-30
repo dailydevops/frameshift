@@ -294,7 +294,7 @@ public class ReachabilityClosureBehavioralTests
     }
 
     private static TestSurfaceManifest PlainManifest(params string[] referencedMemberIds) =>
-        new TestSurfaceManifest([], ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds));
+        new TestSurfaceManifest([], referencedMemberIds.ToImmutableHashSet(StringComparer.Ordinal));
 
     private static TestSurfaceManifest BehavioralManifest(params string[] behavioralReferencedMemberIds) =>
         new TestSurfaceManifest(

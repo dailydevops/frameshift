@@ -318,11 +318,15 @@ internal static class ReferenceAssemblies
     /// </summary>
     /// <returns>The created references.</returns>
     private static ImmutableArray<MetadataReference> CreateWithAllFrameworks() =>
-        CreateWith([.. TUnitAnchors, .. XunitV2Anchors,
+        CreateWith([
+            .. TUnitAnchors,
+            .. XunitV2Anchors,
 #if FRAMESHIFT_XUNIT_V3
             .. XunitV3Anchors,
 #endif
-            .. NUnitAnchors, .. MSTestAnchors]);
+            .. NUnitAnchors,
+            .. MSTestAnchors,
+        ]);
 
     /// <summary>
     /// The seed of the TUnit reference set.
