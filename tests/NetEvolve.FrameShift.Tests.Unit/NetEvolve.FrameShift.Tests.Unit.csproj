@@ -109,7 +109,7 @@
     <PackageReference
       Include="NUnit"
       Condition=" '$(TargetFramework)' == 'net6.0' or '$(TargetFramework)' == 'net7.0' "
-      VersionOverride="5.0.0"
+      VersionOverride="4.6.1"
       PrivateAssets="all"
       ExcludeAssets="build;buildTransitive;analyzers"
     />
