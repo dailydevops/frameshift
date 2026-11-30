@@ -882,8 +882,7 @@ public class ArithmeticOperatorMutatorTests
     public async Task HasCounterpart_OperandCountDiffers_ReturnsFalse()
     {
         var (compilation, _, _) = CompilationFactory.CreateWithModel(UnaryAndBinaryMinusSource);
-        var money =
-            compilation.GetTypeByMetadataName("Fixtures.Money")
+        var money = compilation.GetTypeByMetadataName("Fixtures.Money")
             ?? throw new InvalidOperationException("The fixture does not declare 'Fixtures.Money'.");
         var unaryMinus = money.GetMembers("op_UnaryNegation").OfType<IMethodSymbol>().Single();
         var binaryMinus = money.GetMembers("op_Subtraction").OfType<IMethodSymbol>().Single();
@@ -897,43 +896,40 @@ public class ArithmeticOperatorMutatorTests
         }
     }
 
-    private static string BinaryFixture(string symbol) =>
-        $$"""
-            namespace Fixtures;
+    private static string BinaryFixture(string symbol) => $$"""
+        namespace Fixtures;
 
-            internal static class Calculator
+        internal static class Calculator
+        {
+            internal static int Combine(int left, int right) => /*!*/left {{symbol}} right;
+        }
+        """;
+
+    private static string ExpressionFixture(string expression) => $$"""
+        namespace Fixtures;
+
+        internal static class Calculator
+        {
+            internal static void Apply(int left, int right)
             {
-                internal static int Combine(int left, int right) => /*!*/left {{symbol}} right;
+                _ = /*!*/{{expression}};
             }
-            """;
-
-    private static string ExpressionFixture(string expression) =>
-        $$"""
-            namespace Fixtures;
-
-            internal static class Calculator
-            {
-                internal static void Apply(int left, int right)
-                {
-                    _ = /*!*/{{expression}};
-                }
-            }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Builds a fixture whose marked expression mixes a <see cref="string" /> with a value of another type.
     /// </summary>
     /// <param name="expression">The expression to mark, written over the parameters of the fixture.</param>
     /// <returns>The fixture source.</returns>
-    private static string ConcatFixture(string expression) =>
-        $$"""
-            namespace Fixtures;
+    private static string ConcatFixture(string expression) => $$"""
+        namespace Fixtures;
 
-            internal static class Text
-            {
-                internal static string Combine(int number, string text, object value) => /*!*/{{expression}};
-            }
-            """;
+        internal static class Text
+        {
+            internal static string Combine(int number, string text, object value) => /*!*/{{expression}};
+        }
+        """;
 
     /// <summary>
     /// Builds a fixture over two operands of the same type. The expression carries the marker itself, so
@@ -943,16 +939,15 @@ public class ArithmeticOperatorMutatorTests
     /// <param name="resultType">The declared result type of the fixture method.</param>
     /// <param name="expression">The expression, containing the marker in front of the binary expression.</param>
     /// <returns>The fixture source.</returns>
-    private static string OperandFixture(string operandType, string resultType, string expression) =>
-        $$"""
-            namespace Fixtures;
+    private static string OperandFixture(string operandType, string resultType, string expression) => $$"""
+        namespace Fixtures;
 
-            internal static class Calculator
-            {
-                internal static {{resultType}} Combine({{operandType}} left, {{operandType}} right) =>
-                    {{expression}};
-            }
-            """;
+        internal static class Calculator
+        {
+            internal static {{resultType}} Combine({{operandType}} left, {{operandType}} right) =>
+                {{expression}};
+        }
+        """;
 
     /// <summary>
     /// The operator identifiers of all four counterparts of <paramref name="originalName" />.
@@ -978,9 +973,10 @@ public class ArithmeticOperatorMutatorTests
     /// </exception>
     private static ArgumentOutOfRangeException InvokeMapper(string mapperName, SyntaxKind expressionKind)
     {
-        var mapper =
-            typeof(ArithmeticOperatorMutator).GetMethod(mapperName, BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException($"The mapping method '{mapperName}' no longer exists.");
+        var mapper = typeof(ArithmeticOperatorMutator).GetMethod(
+            mapperName,
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException($"The mapping method '{mapperName}' no longer exists.");
 
         try
         {

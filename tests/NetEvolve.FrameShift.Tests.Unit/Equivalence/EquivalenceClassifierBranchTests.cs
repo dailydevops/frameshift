@@ -718,21 +718,20 @@ public class EquivalenceClassifierBranchTests
     /// </summary>
     /// <param name="member">The member declaration, containing the marker.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapMember(string member) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapMember(string member) => $$"""
+        namespace Fixture;
 
-            using System;
-            using System.CodeDom.Compiler;
-            using System.Diagnostics.CodeAnalysis;
+        using System;
+        using System.CodeDom.Compiler;
+        using System.Diagnostics.CodeAnalysis;
 
-            public sealed class Widget
-            {
-                public int Value { get; set; }
+        public sealed class Widget
+        {
+            public int Value { get; set; }
 
-                {{member}}
-            }
-            """;
+            {{member}}
+        }
+        """;
 
     /// <summary>
     /// Wraps statements into an ordinary method with two parameters, which is the shape a real
@@ -740,20 +739,19 @@ public class EquivalenceClassifierBranchTests
     /// </summary>
     /// <param name="statements">The statements, containing the marker.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapStatements(string statements) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapStatements(string statements) => $$"""
+        namespace Fixture;
 
-            using System;
+        using System;
 
-            public sealed class Widget
+        public sealed class Widget
+        {
+            public int Compute(int left, int right)
             {
-                public int Compute(int left, int right)
-                {
-                    {{statements}}
-                }
+                {{statements}}
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Wraps a constant expression into a member returning <see cref="object" />, so that the fold can

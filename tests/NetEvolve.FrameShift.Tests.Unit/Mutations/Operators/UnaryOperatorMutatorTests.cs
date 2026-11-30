@@ -417,8 +417,7 @@ public class UnaryOperatorMutatorTests
     public async Task HasCounterpart_MemberIsNoOperator_ReturnsFalse()
     {
         var (compilation, _, _) = CompilationFactory.CreateWithModel(BorrowedOperatorNameSource);
-        var money =
-            compilation.GetTypeByMetadataName("Fixtures.Money")
+        var money = compilation.GetTypeByMetadataName("Fixtures.Money")
             ?? throw new InvalidOperationException("The fixture does not declare 'Fixtures.Money'.");
         var negate = money.GetMembers("op_UnaryNegation").OfType<IMethodSymbol>().Single();
 
@@ -467,19 +466,18 @@ public class UnaryOperatorMutatorTests
         _ = await Assert.That(exception).IsNotNull();
     }
 
-    private static string Fixture(string expression) =>
-        $$"""
-            namespace Fixtures;
+    private static string Fixture(string expression) => $$"""
+        namespace Fixtures;
 
-            internal static class Calculator
+        internal static class Calculator
+        {
+            internal static void Apply(int value, bool flag)
             {
-                internal static void Apply(int value, bool flag)
-                {
-                    _ = /*!*/{{expression}};
-                    _ = flag;
-                }
+                _ = /*!*/{{expression}};
+                _ = flag;
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Splits a comma separated expectation of an inline data case. Reading the parameter here instead

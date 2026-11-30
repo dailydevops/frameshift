@@ -542,40 +542,39 @@ public class BitwiseOperatorMutatorTests
     private static string CreateSource(string template, string symbol) =>
         template.Replace(OperatorPlaceholder, symbol, StringComparison.Ordinal);
 
-    private static string Fixture(string expression) =>
-        $$"""
-            namespace Fixtures;
+    private static string Fixture(string expression) => $$"""
+        namespace Fixtures;
 
-            internal enum Flags
-            {
-                None = 0,
-                First = 1,
-                Second = 2,
-            }
+        internal enum Flags
+        {
+            None = 0,
+            First = 1,
+            Second = 2,
+        }
 
-            internal static class Bits
+        internal static class Bits
+        {
+            internal static void Apply(
+                int left,
+                int right,
+                bool flag,
+                bool other,
+                bool? nullableFlag,
+                bool? nullableOther,
+                Flags firstFlag,
+                Flags secondFlag,
+                Flags? nullableFirstFlag,
+                Flags? nullableSecondFlag,
+                int? nullableLeft,
+                int? nullableRight,
+                byte byteCount,
+                char charCount
+            )
             {
-                internal static void Apply(
-                    int left,
-                    int right,
-                    bool flag,
-                    bool other,
-                    bool? nullableFlag,
-                    bool? nullableOther,
-                    Flags firstFlag,
-                    Flags secondFlag,
-                    Flags? nullableFirstFlag,
-                    Flags? nullableSecondFlag,
-                    int? nullableLeft,
-                    int? nullableRight,
-                    byte byteCount,
-                    char charCount
-                )
-                {
-                    _ = /*!*/{{expression}};
-                }
+                _ = /*!*/{{expression}};
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Splits a comma separated expectation of an inline data case. Reading the parameter here instead
