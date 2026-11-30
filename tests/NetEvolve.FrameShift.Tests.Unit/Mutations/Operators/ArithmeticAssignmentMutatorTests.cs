@@ -1017,8 +1017,7 @@ public class ArithmeticAssignmentMutatorTests
     public async Task HasCounterpart_OperandCountDiffers_ReturnsFalse()
     {
         var (compilation, _, _) = CompilationFactory.CreateWithModel(UnaryAndBinaryMinusSource);
-        var money =
-            compilation.GetTypeByMetadataName("Fixtures.Money")
+        var money = compilation.GetTypeByMetadataName("Fixtures.Money")
             ?? throw new InvalidOperationException("The fixture does not declare 'Fixtures.Money'.");
         var unaryMinus = money.GetMembers("op_UnaryNegation").OfType<IMethodSymbol>().Single();
         var binaryMinus = money.GetMembers("op_Subtraction").OfType<IMethodSymbol>().Single();
@@ -1032,19 +1031,18 @@ public class ArithmeticAssignmentMutatorTests
         }
     }
 
-    private static string AssignmentFixture(string symbol) =>
-        $$"""
-            namespace Fixtures;
+    private static string AssignmentFixture(string symbol) => $$"""
+        namespace Fixtures;
 
-            internal static class Calculator
+        internal static class Calculator
+        {
+            internal static int Accumulate(int total, int value)
             {
-                internal static int Accumulate(int total, int value)
-                {
-                    /*!*/total {{symbol}} value;
-                    return total;
-                }
+                /*!*/total {{symbol}} value;
+                return total;
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Builds a fixture whose marked assignment writes to <paramref name="target" />, so that every kind of
@@ -1052,31 +1050,30 @@ public class ArithmeticAssignmentMutatorTests
     /// </summary>
     /// <param name="target">The assignment target, e.g. <c>Total</c> or <c>this[0]</c>.</param>
     /// <returns>The fixture source.</returns>
-    private static string TargetFixture(string target) =>
-        $$"""
-            namespace Fixtures;
+    private static string TargetFixture(string target) => $$"""
+        namespace Fixtures;
 
-            internal sealed class Counter
+        internal sealed class Counter
+        {
+            private readonly int[] _values = new int[4];
+
+            private int _field;
+
+            internal int Total { get; set; }
+
+            internal int this[int index]
             {
-                private readonly int[] _values = new int[4];
-
-                private int _field;
-
-                internal int Total { get; set; }
-
-                internal int this[int index]
-                {
-                    get => _values[index];
-                    set => _values[index] = value;
-                }
-
-                internal void Apply(int value)
-                {
-                    ref var slot = ref _field;
-                    /*!*/{{target}} += value;
-                }
+                get => _values[index];
+                set => _values[index] = value;
             }
-            """;
+
+            internal void Apply(int value)
+            {
+                ref var slot = ref _field;
+                /*!*/{{target}} += value;
+            }
+        }
+        """;
 
     /// <summary>
     /// Builds a fixture over a target and a value of the given types. The statement carries the marker
@@ -1086,19 +1083,18 @@ public class ArithmeticAssignmentMutatorTests
     /// <param name="valueType">The declared type of the assigned value.</param>
     /// <param name="statement">The statement, containing the marker in front of the assignment.</param>
     /// <returns>The fixture source.</returns>
-    private static string OperandFixture(string targetType, string valueType, string statement) =>
-        $$"""
-            namespace Fixtures;
+    private static string OperandFixture(string targetType, string valueType, string statement) => $$"""
+        namespace Fixtures;
 
-            internal static class Calculator
+        internal static class Calculator
+        {
+            internal static {{targetType}} Accumulate({{targetType}} total, {{valueType}} value)
             {
-                internal static {{targetType}} Accumulate({{targetType}} total, {{valueType}} value)
-                {
-                    {{statement}}
-                    return total;
-                }
+                {{statement}}
+                return total;
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// The operator identifiers of all four counterparts of <paramref name="originalName" />.
@@ -1124,9 +1120,10 @@ public class ArithmeticAssignmentMutatorTests
     /// </exception>
     private static ArgumentOutOfRangeException InvokeMapper(string mapperName, SyntaxKind expressionKind)
     {
-        var mapper =
-            typeof(ArithmeticAssignmentMutator).GetMethod(mapperName, BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException($"The mapping method '{mapperName}' no longer exists.");
+        var mapper = typeof(ArithmeticAssignmentMutator).GetMethod(
+            mapperName,
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException($"The mapping method '{mapperName}' no longer exists.");
 
         try
         {
