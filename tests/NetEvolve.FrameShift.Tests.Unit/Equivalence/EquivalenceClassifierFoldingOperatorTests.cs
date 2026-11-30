@@ -372,13 +372,12 @@ public class EquivalenceClassifierFoldingOperatorTests
     /// </summary>
     /// <param name="expression">The expression, which the marker is placed in front of.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapExpression(string expression) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapExpression(string expression) => $$"""
+        namespace Fixture;
 
-            public sealed class Widget
-            {
-                public object Evaluate() => /*!*/{{expression}};
-            }
-            """;
+        public sealed class Widget
+        {
+            public object Evaluate() => /*!*/{{expression}};
+        }
+        """;
 }

@@ -465,19 +465,18 @@ public class BitwiseAssignmentMutatorTests
     private static string CreateSource(string template, string symbol) =>
         template.Replace(OperatorPlaceholder, symbol, StringComparison.Ordinal);
 
-    private static string AssignmentFixture(string symbol) =>
-        $$"""
-            namespace Fixtures;
+    private static string AssignmentFixture(string symbol) => $$"""
+        namespace Fixtures;
 
-            internal static class Bits
+        internal static class Bits
+        {
+            internal static int Apply(int target, int value)
             {
-                internal static int Apply(int target, int value)
-                {
-                    /*!*/target {{symbol}} value;
-                    return target;
-                }
+                /*!*/target {{symbol}} value;
+                return target;
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Builds a fixture over a target and a value of the given types, together with the enum the enum
@@ -487,25 +486,24 @@ public class BitwiseAssignmentMutatorTests
     /// <param name="valueType">The declared type of the assigned value.</param>
     /// <param name="statement">The statement, containing the marker in front of the assignment.</param>
     /// <returns>The fixture source.</returns>
-    private static string OperandFixture(string targetType, string valueType, string statement) =>
-        $$"""
-            namespace Fixtures;
+    private static string OperandFixture(string targetType, string valueType, string statement) => $$"""
+        namespace Fixtures;
 
-            internal enum Flags
-            {
-                None = 0,
-                First = 1,
-                Second = 2,
-            }
+        internal enum Flags
+        {
+            None = 0,
+            First = 1,
+            Second = 2,
+        }
 
-            internal static class Bits
+        internal static class Bits
+        {
+            internal static void Apply({{targetType}} target, {{valueType}} value)
             {
-                internal static void Apply({{targetType}} target, {{valueType}} value)
-                {
-                    {{statement}}
-                }
+                {{statement}}
             }
-            """;
+        }
+        """;
 
     /// <summary>
     /// Splits a comma separated expectation of an inline data case. Reading the parameter here instead
