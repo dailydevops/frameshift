@@ -552,8 +552,7 @@ public class IncrementDecrementMutatorTests
     public async Task HasCounterpart_MemberIsNoOperator_ReturnsFalse()
     {
         var (compilation, _, _) = CompilationFactory.CreateWithModel(BorrowedOperatorNameSource);
-        var ticks =
-            compilation.GetTypeByMetadataName("Fixtures.Ticks")
+        var ticks = compilation.GetTypeByMetadataName("Fixtures.Ticks")
             ?? throw new InvalidOperationException("The fixture does not declare 'Fixtures.Ticks'.");
         var increment = ticks.GetMembers("op_Increment").OfType<IMethodSymbol>().Single();
 
@@ -583,19 +582,18 @@ public class IncrementDecrementMutatorTests
     private static string CreateSource(string template, string value, string placeholder) =>
         template.Replace(placeholder, value, StringComparison.Ordinal);
 
-    private static string Fixture(string expression) =>
-        $$"""
-            namespace Fixtures;
+    private static string Fixture(string expression) => $$"""
+        namespace Fixtures;
 
-            internal static class Counter
+        internal static class Counter
+        {
+            internal static int Advance(int value)
             {
-                internal static int Advance(int value)
-                {
-                    _ = /*!*/{{expression}};
-                    return value;
-                }
+                _ = /*!*/{{expression}};
+                return value;
             }
-            """;
+        }
+        """;
 
     private static ImmutableArray<string> Sorted(IEnumerable<string> values) =>
         [.. values.OrderBy(value => value, StringComparer.Ordinal)];
