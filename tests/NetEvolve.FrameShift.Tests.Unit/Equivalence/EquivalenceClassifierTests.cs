@@ -462,21 +462,20 @@ public class EquivalenceClassifierTests
     /// </summary>
     /// <param name="member">The member declaration, containing the marker.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapMember(string member) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapMember(string member) => $$"""
+        namespace Fixture;
 
-            using System;
-            using System.CodeDom.Compiler;
-            using System.Diagnostics.CodeAnalysis;
+        using System;
+        using System.CodeDom.Compiler;
+        using System.Diagnostics.CodeAnalysis;
 
-            public sealed class Widget
-            {
-                public int Value { get; set; }
+        public sealed class Widget
+        {
+            public int Value { get; set; }
 
-                {{member}}
-            }
-            """;
+            {{member}}
+        }
+        """;
 
     /// <summary>
     /// Wraps a member declaration that awaits a <c>Task</c> or <c>ValueTask</c> parameter, giving the
@@ -484,17 +483,16 @@ public class EquivalenceClassifierTests
     /// </summary>
     /// <param name="member">The member declaration, containing the marker.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapTaskMember(string member) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapTaskMember(string member) => $$"""
+        namespace Fixture;
 
-            using System.Threading.Tasks;
+        using System.Threading.Tasks;
 
-            public sealed class Widget
-            {
-                {{member}}
-            }
-            """;
+        public sealed class Widget
+        {
+            {{member}}
+        }
+        """;
 
     /// <summary>
     /// Wraps statements into an ordinary method with two parameters, which is the shape a real
@@ -502,18 +500,17 @@ public class EquivalenceClassifierTests
     /// </summary>
     /// <param name="statements">The statements, containing the marker.</param>
     /// <returns>The fixture source.</returns>
-    private static string WrapStatements(string statements) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapStatements(string statements) => $$"""
+        namespace Fixture;
 
-            using System;
+        using System;
 
-            public sealed class Widget
+        public sealed class Widget
+        {
+            public int Compute(int left, int right)
             {
-                public int Compute(int left, int right)
-                {
-                    {{statements}}
-                }
+                {{statements}}
             }
-            """;
+        }
+        """;
 }

@@ -560,13 +560,12 @@ public class EquivalenceClassifierFoldingTests
     /// </summary>
     /// <param name="comparison">The comparison of two constants.</param>
     /// <returns>The fixture source, with the comparison marked.</returns>
-    private static string WrapComparison(string comparison) =>
-        $$"""
-            namespace Fixture;
+    private static string WrapComparison(string comparison) => $$"""
+        namespace Fixture;
 
-            public sealed class Widget
-            {
-                public bool Compute() => /*!*/{{comparison}};
-            }
-            """;
+        public sealed class Widget
+        {
+            public bool Compute() => /*!*/{{comparison}};
+        }
+        """;
 }
