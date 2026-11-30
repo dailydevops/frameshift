@@ -594,7 +594,7 @@ public class ReachabilityClosureMemberTests
         string[] referencedMemberIds = [.. seeds.Select(DeclarationId)];
 
         return new TestSurfaceManifest(
-            ImmutableHashSet.Create<string>(StringComparer.Ordinal),
+            ImmutableHashSet<string>.Empty,
             ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds)
         );
     }

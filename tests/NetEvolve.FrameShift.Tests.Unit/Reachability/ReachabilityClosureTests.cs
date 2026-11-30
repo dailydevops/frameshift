@@ -710,7 +710,7 @@ public class ReachabilityClosureTests
 
     private static TestSurfaceManifest Manifest(params string[] referencedMemberIds) =>
         new TestSurfaceManifest(
-            ImmutableHashSet.Create<string>(StringComparer.Ordinal),
+            ImmutableHashSet<string>.Empty,
             ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds)
         );
 
