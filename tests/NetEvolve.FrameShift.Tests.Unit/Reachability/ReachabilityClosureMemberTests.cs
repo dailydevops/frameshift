@@ -567,7 +567,7 @@ public class ReachabilityClosureMemberTests
         string[] referencedMemberIds = [.. seeds.Select(DeclarationId)];
         var builder = ImmutableDictionary.CreateBuilder<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
 
-        builder[testId] = referencedMemberIds.ToImmutableHashSet(StringComparer.Ordinal);
+        builder[testId] = ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds);
 
         return builder.ToImmutable();
     }
@@ -593,7 +593,10 @@ public class ReachabilityClosureMemberTests
     {
         string[] referencedMemberIds = [.. seeds.Select(DeclarationId)];
 
-        return new TestSurfaceManifest([], referencedMemberIds.ToImmutableHashSet(StringComparer.Ordinal));
+        return new TestSurfaceManifest(
+            ImmutableHashSet<string>.Empty,
+            ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds)
+        );
     }
 
     private static LocalFunctionStatementSyntax LocalFunction(SyntaxTree tree, string name) =>
