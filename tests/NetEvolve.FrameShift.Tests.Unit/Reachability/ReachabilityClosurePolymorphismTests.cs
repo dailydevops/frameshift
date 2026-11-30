@@ -988,7 +988,7 @@ public class ReachabilityClosurePolymorphismTests
 
     private static TestSurfaceManifest Manifest(params string[] referencedMemberIds) =>
         new TestSurfaceManifest(
-            ImmutableHashSet<string>.Empty,
+            ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal),
             ImmutableHashSet.Create(StringComparer.Ordinal, referencedMemberIds)
         );
 
