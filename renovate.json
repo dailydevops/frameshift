@@ -72,6 +72,12 @@
       "versioning": "regex:^(?<major>\\d+)-CU(?<minor>\\d+)(-GDR(?<patch>\\d+))?-ubuntu-(?<compatibility>\\d+\\.\\d+)$"
     },
     {
+      "description": "System.Collections.Immutable is pinned to the net10.0 reference assembly line (10.x); 11.0 triggers MSB3277 against the net10.0 targeting pack. Revisit when net11.0 becomes a target framework.",
+      "matchManagers": ["nuget"],
+      "matchPackageNames": ["System.Collections.Immutable"],
+      "allowedVersions": "<11"
+    },
+    {
       "groupName": "Verify packages",
       "groupSlug": "verify-packages",
       "matchManagers": ["nuget"],
