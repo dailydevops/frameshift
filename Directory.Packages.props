@@ -86,6 +86,6 @@
     <PackageVersion Include="MSTest.TestFramework" Version="4.5.2" />
     <PackageVersion Include="NUnit" Version="5.0.0" />
     <PackageVersion Include="xunit.core" Version="2.9.3" />
-    <PackageVersion Include="xunit.v3.core" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3.core" Version="4.0.4" />
   </ItemGroup>
 </Project>
