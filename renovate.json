@@ -106,12 +106,6 @@
       "groupSlug": "ibm-db2-packages",
       "matchManagers": ["nuget"],
       "matchPackageNames": ["/^Net\\.IBM\\.Data\\.Db2/"]
-    },
-    {
-      "description": "System.Collections.Immutable 11 is the .NET 11 assembly version and breaks the net10.0 build (MSB3277). Revisit once a net11 target exists.",
-      "matchManagers": ["nuget"],
-      "matchPackageNames": ["System.Collections.Immutable"],
-      "allowedVersions": "<11"
     }
   ]
 }
