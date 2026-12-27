@@ -85,9 +85,12 @@ internal static class ProcessTestHostRunner
                 standardError.ToString()
             );
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             KillProcessTree(process);
+            // A cancelled run must not leave the host running, nor its workspace still locked.
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             return new TestHostRunResult(
                 exitCode: null,

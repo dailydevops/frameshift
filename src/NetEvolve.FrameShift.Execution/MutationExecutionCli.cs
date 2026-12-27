@@ -98,33 +98,48 @@ internal static class MutationExecutionCli
         CancellationToken cancellationToken
     )
     {
-        var results = ImmutableArray.CreateBuilder<MutantExecutionResult>(mutations.Length);
+        var results = new MutantExecutionResult[mutations.Length];
+        using var outputLock = new SemaphoreSlim(1, 1);
 
-        for (var index = 0; index < mutations.Length; index++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
+        await Parallel
+            .ForEachAsync(
+                Enumerable.Range(0, mutations.Length),
+                new ParallelOptions { MaxDegreeOfParallelism = options.Workers, CancellationToken = cancellationToken },
+                async (index, token) =>
+                {
+                    var (mutation, tree) = mutations[index];
+                    var result = await MutationExecutionEngine
+                        .ExecuteViaTestHostAsync(
+                            compilation,
+                            mutation,
+                            tree,
+                            options.TestOutputDirectory,
+                            options.ProductionAssemblyFileName,
+                            options.TestAssemblyFileName,
+                            options.Timeout,
+                            timings,
+                            token
+                        )
+                        .ConfigureAwait(false);
 
-            var (mutation, tree) = mutations[index];
-            var result = await MutationExecutionEngine
-                .ExecuteViaTestHostAsync(
-                    compilation,
-                    mutation,
-                    tree,
-                    options.TestOutputDirectory,
-                    options.ProductionAssemblyFileName,
-                    options.TestAssemblyFileName,
-                    options.Timeout,
-                    timings,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+                    results[index] = result;
 
-            results.Add(result);
+                    await outputLock.WaitAsync(token).ConfigureAwait(false);
 
-            await ReportResultAsync(output, index, mutations.Length, mutation, tree, result).ConfigureAwait(false);
-        }
+                    try
+                    {
+                        await ReportResultAsync(output, index, mutations.Length, mutation, tree, result)
+                            .ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _ = outputLock.Release();
+                    }
+                }
+            )
+            .ConfigureAwait(false);
 
-        return results.ToImmutable();
+        return [.. results];
     }
 
     /// <summary>
@@ -267,18 +282,16 @@ internal static class MutationExecutionCli
         MutantExecutionResult result
     )
     {
-        await output
-            .WriteLineAsync(
-                $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}"
-            )
-            .ConfigureAwait(false);
+        var block =
+            $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}";
 
         if (result.Diagnostics is { Length: > 0 })
         {
-            await output
-                .WriteLineAsync("    " + result.Diagnostics.Replace("\n", "\n    ", StringComparison.Ordinal))
-                .ConfigureAwait(false);
+            block +=
+                Environment.NewLine + "    " + result.Diagnostics.Replace("\n", "\n    ", StringComparison.Ordinal);
         }
+
+        await output.WriteLineAsync(block).ConfigureAwait(false);
     }
 
     private static async Task ReportScoreAsync(TextWriter output, MutationScore score)
