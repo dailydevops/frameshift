@@ -333,6 +333,47 @@ public class MutationExecutionCliTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_CompletedRun_PrintsTimingsToTheProgressOutputOnly()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-timings-");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+            await PrepareTestOutputAsync(directory.FullName).ConfigureAwait(false);
+
+            var reportPath = Path.Combine(directory.FullName, "report.md");
+            var (_, output) = await RunWithReportOptionsAsync(
+                    directory.FullName,
+                    sourcePath,
+                    "--report-format",
+                    "markdown",
+                    "--report-path",
+                    reportPath
+                )
+                .ConfigureAwait(false);
+
+            var report = await File.ReadAllTextAsync(reportPath).ConfigureAwait(false);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(output).Contains("Baseline duration: ");
+                _ = await Assert.That(output).Contains("Total duration: ");
+                _ = await Assert.That(output).Contains("Mutants per second: ");
+                _ = await Assert.That(output).Contains("Emit, accumulated over all mutants: ");
+                _ = await Assert.That(output).Contains("Workspace preparation, accumulated over all mutants: ");
+                _ = await Assert.That(output).Contains("Test host, accumulated over all mutants: ");
+                _ = await Assert.That(report).DoesNotContain("duration");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
     private static async Task<(MutationScore Score, string Output)> RunWithReportOptionsAsync(
         string testOutputDirectory,
         string sourcePath,
