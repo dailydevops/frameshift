@@ -127,6 +127,14 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            named by the GITHUB_STEP_SUMMARY environment variable.
 ```
 
+### Timings
+
+Every completed run ends its progress output with the baseline duration, the total duration, the mutants
+executed per second and the time spent compiling mutants, preparing the copies of the test output
+(including their removal) and running the test host. The three phase times are accumulated over all
+mutants, without the baseline, so they can exceed the wall-clock time once runs overlap. Timings are not
+part of the reports.
+
 ### Report Formats
 
 By default, the end-of-run report is plain text appended to the console output. Three other

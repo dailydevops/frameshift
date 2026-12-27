@@ -1,6 +1,7 @@
 namespace NetEvolve.FrameShift.Execution;
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Microsoft.CodeAnalysis;
 using NetEvolve.FrameShift.Mutations;
 
@@ -135,6 +136,7 @@ internal static class MutationExecutionEngine
     /// <param name="timeout">
     /// The time to wait for the test host before it is killed and the mutant is reported as timed out.
     /// </param>
+    /// <param name="timings">Collects the time spent in each phase, when given.</param>
     /// <param name="cancellationToken">A token observed while building the mutant and running the host.</param>
     /// <returns>The execution-based result of the mutant.</returns>
     public static async Task<MutantExecutionResult> ExecuteViaTestHostAsync(
@@ -145,10 +147,14 @@ internal static class MutationExecutionEngine
         string productionAssemblyFileName,
         string testAssemblyFileName,
         TimeSpan timeout,
+        PhaseTimings? timings = null,
         CancellationToken cancellationToken = default
     )
     {
+        var emitStart = Stopwatch.GetTimestamp();
         var emitResult = MutantAssemblyBuilder.TryEmit(compilation, mutation, originalTree, cancellationToken);
+
+        timings?.Emit += Stopwatch.GetElapsedTime(emitStart);
 
         if (!emitResult.Success)
         {
@@ -166,6 +172,7 @@ internal static class MutationExecutionEngine
                 productionAssemblyFileName,
                 testAssemblyFileName,
                 timeout,
+                timings,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -182,6 +189,7 @@ internal static class MutationExecutionEngine
     /// <param name="productionAssemblyFileName">The file name of the production assembly inside it.</param>
     /// <param name="testAssemblyFileName">The file name of the test assembly inside it.</param>
     /// <param name="timeout">The time to wait for the test host before it is killed.</param>
+    /// <param name="timings">Collects the time spent in each phase, when given.</param>
     /// <param name="cancellationToken">A token observed while running the host.</param>
     /// <returns>The outcome of the run.</returns>
     public static async Task<TestHostRunResult> RunTestHostAsync(
@@ -190,18 +198,34 @@ internal static class MutationExecutionEngine
         string productionAssemblyFileName,
         string testAssemblyFileName,
         TimeSpan timeout,
+        PhaseTimings? timings = null,
         CancellationToken cancellationToken = default
     )
     {
-        using var workspace = MutantSwapWorkspace.Prepare(
-            testOutputDirectory,
-            productionAssemblyFileName,
-            assemblyBytes
-        );
+        var workspaceStart = Stopwatch.GetTimestamp();
+        var workspace = MutantSwapWorkspace.Prepare(testOutputDirectory, productionAssemblyFileName, assemblyBytes);
+        var hostStart = Stopwatch.GetTimestamp();
 
-        var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
+        try
+        {
+            var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
 
-        return await ProcessTestHostRunner.RunAsync(testAssemblyPath, timeout, cancellationToken).ConfigureAwait(false);
+            return await ProcessTestHostRunner
+                .RunAsync(testAssemblyPath, timeout, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            var cleanupStart = Stopwatch.GetTimestamp();
+            workspace.Dispose();
+
+            if (timings is not null)
+            {
+                timings.TestHost += Stopwatch.GetElapsedTime(hostStart, cleanupStart);
+                timings.Workspace +=
+                    Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart);
+            }
+        }
     }
 
     /// <summary>
@@ -252,7 +276,7 @@ internal static class MutationExecutionEngine
                         productionAssemblyFileName,
                         testAssemblyFileName,
                         timeout,
-                        cancellationToken
+                        cancellationToken: cancellationToken
                     )
                     .ConfigureAwait(false)
             );

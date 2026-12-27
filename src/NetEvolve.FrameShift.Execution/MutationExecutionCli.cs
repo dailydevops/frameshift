@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.FrameShift.Execution;
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
@@ -49,13 +50,16 @@ internal static class MutationExecutionCli
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(output);
 
+        var runStart = Stopwatch.GetTimestamp();
         var (compilation, sourceTrees) = CreateCompilation(options);
+        var baselineStart = Stopwatch.GetTimestamp();
 
         if (!await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
+        var baselineDuration = Stopwatch.GetElapsedTime(baselineStart);
         var mutations = CreateMutations(compilation, sourceTrees);
 
         await output
@@ -64,6 +68,36 @@ internal static class MutationExecutionCli
             )
             .ConfigureAwait(false);
 
+        var timings = new PhaseTimings();
+        var mutantsStart = Stopwatch.GetTimestamp();
+        var results = await ExecuteMutantsAsync(compilation, mutations, options, output, timings, cancellationToken)
+            .ConfigureAwait(false);
+
+        var mutantsDuration = Stopwatch.GetElapsedTime(mutantsStart);
+        var score = MutationScore.FromResults(results);
+        await ReportScoreAsync(output, score).ConfigureAwait(false);
+        await ReportTimingsAsync(
+                output,
+                baselineDuration,
+                Stopwatch.GetElapsedTime(runStart),
+                mutations.Length == 0 ? 0 : mutations.Length / mutantsDuration.TotalSeconds,
+                timings
+            )
+            .ConfigureAwait(false);
+        await WriteReportAsync(options, output, ExecutionReport.FromScore(score)).ConfigureAwait(false);
+
+        return score;
+    }
+
+    private static async Task<ImmutableArray<MutantExecutionResult>> ExecuteMutantsAsync(
+        Compilation compilation,
+        ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
+        ExecutionCliOptions options,
+        TextWriter output,
+        PhaseTimings timings,
+        CancellationToken cancellationToken
+    )
+    {
         var results = ImmutableArray.CreateBuilder<MutantExecutionResult>(mutations.Length);
 
         for (var index = 0; index < mutations.Length; index++)
@@ -80,6 +114,7 @@ internal static class MutationExecutionCli
                     options.ProductionAssemblyFileName,
                     options.TestAssemblyFileName,
                     options.Timeout,
+                    timings,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -89,11 +124,7 @@ internal static class MutationExecutionCli
             await ReportResultAsync(output, index, mutations.Length, mutation, tree, result).ConfigureAwait(false);
         }
 
-        var score = MutationScore.FromResults(results.ToImmutable());
-        await ReportScoreAsync(output, score).ConfigureAwait(false);
-        await WriteReportAsync(options, output, ExecutionReport.FromScore(score)).ConfigureAwait(false);
-
-        return score;
+        return results.ToImmutable();
     }
 
     /// <summary>
@@ -131,7 +162,7 @@ internal static class MutationExecutionCli
                 options.ProductionAssemblyFileName,
                 options.TestAssemblyFileName,
                 options.Timeout,
-                cancellationToken
+                cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
 
@@ -263,6 +294,27 @@ internal static class MutationExecutionCli
             .WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Mutation score: {score.Score:P1}"))
             .ConfigureAwait(false);
     }
+
+    private static Task ReportTimingsAsync(
+        TextWriter output,
+        TimeSpan baselineDuration,
+        TimeSpan totalDuration,
+        double mutantsPerSecond,
+        PhaseTimings timings
+    ) =>
+        output.WriteLineAsync(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"""
+                Baseline duration: {baselineDuration.TotalSeconds:F2} s
+                Total duration: {totalDuration.TotalSeconds:F2} s
+                Mutants per second: {mutantsPerSecond:F2}
+                Emit, accumulated over all mutants: {timings.Emit.TotalSeconds:F2} s
+                Workspace preparation, accumulated over all mutants: {timings.Workspace.TotalSeconds:F2} s
+                Test host, accumulated over all mutants: {timings.TestHost.TotalSeconds:F2} s
+                """
+            )
+        );
 
     private static (CSharpCompilation Compilation, ImmutableArray<SyntaxTree> SourceTrees) CreateCompilation(
         ExecutionCliOptions options
