@@ -75,7 +75,7 @@ public class MutationExecutionCliRealProjectTests
             _ = await Assert.That(error).IsNull();
 
             using var output = new StringWriter();
-            var score = await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false);
+            var score = (await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false))!;
 
             using (Assert.Multiple())
             {

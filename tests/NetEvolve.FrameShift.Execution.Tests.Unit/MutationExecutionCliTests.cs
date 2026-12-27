@@ -69,7 +69,7 @@ public class MutationExecutionCliTests
             _ = await Assert.That(error).IsNull();
 
             using var output = new StringWriter();
-            var score = await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false);
+            var score = (await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false))!;
 
             using (Assert.Multiple())
             {
@@ -365,7 +365,7 @@ public class MutationExecutionCliTests
         using var output = new StringWriter();
         var score = await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false);
 
-        return (score, output.ToString());
+        return (score!, output.ToString());
     }
 
     private static async Task PrepareTestOutputAsync(string testOutputDirectory)

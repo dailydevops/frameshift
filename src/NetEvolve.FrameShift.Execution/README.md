@@ -53,14 +53,16 @@ dotnet tool install --local NetEvolve.FrameShift.Execution
 
 1. Build the test project whose test host should run against every mutant, for example
    `dotnet build tests/Calculator.Tests`.
-2. Run `frameshift` against that build output, naming the production source file to mutate:
+2. Run `frameshift` against that build output, naming every source file of the production project (here
+   the project consists of two files, see [Source files](#source-files)):
 
    ```bash
    frameshift \
      --test-output tests/Calculator.Tests/bin/Debug/net10.0 \
      --production-dll Calculator.dll \
      --test-dll Calculator.Tests.dll \
-     --source src/Calculator/Rates.cs
+     --source src/Calculator/Rates.cs \
+     --source src/Calculator/Discounts.cs
    ```
 
 3. Read the per-mutant verdicts and the aggregated mutation score from the console output.
@@ -69,6 +71,39 @@ dotnet tool install --local NetEvolve.FrameShift.Execution
 
 The test project must already be built - `frameshift` recompiles only the production source files
 it is given, against the test assembly and its dependencies already present in that build output.
+
+### Source files
+
+The whole production assembly is rebuilt from the `--source` files, so pass every file the original
+build compiles:
+
+- every `.cs` file of the production project,
+- `obj/<configuration>/<tfm>/<Project>.GlobalUsings.g.cs` when implicit usings are enabled,
+- but not the generated `*.AssemblyInfo.cs`: `frameshift` adds the `AssemblyVersion` attribute itself,
+  so the rebuild fails with a duplicate attribute. Declare attributes the tests depend on, such as
+  `InternalsVisibleTo`, in one of your own source files.
+
+The rebuild does not run source generators, defines no conditional compilation symbols and does not
+allow unsafe code.
+
+In PowerShell, collect the files like this:
+
+```powershell
+$sources = Get-ChildItem src/Calculator -Recurse -Filter *.cs |
+    Where-Object FullName -NotMatch '[\\/](bin|obj)[\\/]' |
+    ForEach-Object { '--source'; $_.FullName }
+
+frameshift --test-output tests/Calculator.Tests/bin/Debug/net10.0 `
+    --production-dll Calculator.dll --test-dll Calculator.Tests.dll @sources `
+    --source src/Calculator/obj/Debug/net10.0/Calculator.GlobalUsings.g.cs
+```
+
+### Baseline
+
+Before the first mutant, `frameshift` rebuilds the production assembly without any mutation and runs
+the test host against it. If that build does not compile, or the test host fails or exceeds
+`--timeout-seconds`, the run stops: the compiler errors or the test host output are printed, no score
+and no report are produced, and the exit code is `1`.
 
 ```text
 Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
@@ -80,9 +115,10 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            the output directory is never read.
   --test-dll             The file name of the test assembly inside that directory.
   --source              A production source file to compile and generate mutations from.
-                           Repeatable.
-  --timeout-seconds    How long to wait for the test host of a single mutant before it is
-                           killed and the mutant is reported as timed out. Defaults to 60.
+                           Repeatable; pass every source file of the production assembly.
+  --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
+                           is then reported as timed out, the unmutated baseline aborts the
+                           run. Defaults to 60.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -110,6 +146,7 @@ frameshift \
   --production-dll Calculator.dll \
   --test-dll Calculator.Tests.dll \
   --source src/Calculator/Rates.cs \
+  --source src/Calculator/Discounts.cs \
   --report-format html \
   --report-path mutation-report.html
 ```
@@ -123,13 +160,13 @@ frameshift \
   --test-output tests/Calculator.Tests/bin/Debug/net10.0 \
   --production-dll Calculator.dll \
   --test-dll Calculator.Tests.dll \
-  --source src/Calculator/Rates.cs
+  --source src/Calculator/Rates.cs \
+  --source src/Calculator/Discounts.cs
 ```
 
 ### Advanced Example
 
-Mutating several source files in one run and lowering the per-mutant timeout for a fast-failing
-test suite:
+Lowering the timeout for a fast-failing test suite:
 
 ```bash
 frameshift \
@@ -141,9 +178,18 @@ frameshift \
   --timeout-seconds 15
 ```
 
-The exit code answers "did the run complete", not "did the code pass mutation testing": `0` means
-a score was produced, whatever it is, and a non-zero code means the invocation itself was wrong or
-the run was interrupted. Gating a build on a minimum mutation score is a policy decision this tool
+### Exit codes
+
+The exit code answers "did the run complete", not "did the code pass mutation testing":
+
+| Code  | Meaning                                                  |
+| ----- | -------------------------------------------------------- |
+| `0`   | A score was produced, whatever it is.                    |
+| `1`   | The unmutated baseline did not compile, failed or timed out. |
+| `2`   | The invocation itself was wrong.                         |
+| `130` | The run was interrupted.                                 |
+
+Gating a build on a minimum mutation score is a policy decision this tool
 deliberately does not make on a caller's behalf.
 
 ## Requirements

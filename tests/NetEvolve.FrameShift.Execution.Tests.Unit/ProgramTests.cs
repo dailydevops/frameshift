@@ -171,13 +171,96 @@ public class ProgramTests
         }
     }
 
+    [Test]
+    [Arguments(ProductionSource, "System.Console.WriteLine(\"host-marker\"); return 3;", "60", "host-marker")]
+    [Arguments(
+        ProductionSource,
+        "System.Console.WriteLine(\"host-marker\"); System.Threading.Thread.Sleep(-1);",
+        "5",
+        "host-marker"
+    )]
+    [Arguments("namespace Fixture; public sealed class Calculator : IMissing { }", TestHostSource, "60", "CS0246")]
+    // Green against the original assembly, red only against the assembly rebuilt from --source.
+    [Arguments(
+        "namespace Fixture; public sealed class Calculator { public int Add(int left, int right) => left - right; }",
+        TestHostSource,
+        "60",
+        "exit code 1"
+    )]
+    public async Task Main_BaselineFails_ExitsOneWithoutScoreOrReport(
+        string source,
+        string testHostSource,
+        string timeoutSeconds,
+        string expectedOutput
+    )
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-program-baseline-");
+
+        try
+        {
+            var sourcePath = await PrepareTestOutputAsync(directory.FullName, testHostSource).ConfigureAwait(false);
+            await File.WriteAllTextAsync(sourcePath, source).ConfigureAwait(false);
+            var reportPath = Path.Combine(directory.FullName, "report.html");
+
+            using var output = new StringWriter();
+            var originalOut = Console.Out;
+#pragma warning disable TUnit0055 // Overwriting the Console writer can break TUnit logging
+            Console.SetOut(output);
+#pragma warning restore TUnit0055
+
+            int exitCode;
+            try
+            {
+                exitCode = await Program
+                    .Main([
+                        "--test-output",
+                        directory.FullName,
+                        "--production-dll",
+                        ProductionAssemblyFileName,
+                        "--test-dll",
+                        TestHostAssemblyFileName,
+                        "--source",
+                        sourcePath,
+                        "--timeout-seconds",
+                        timeoutSeconds,
+                        "--report-format",
+                        "html",
+                        "--report-path",
+                        reportPath,
+                    ])
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+#pragma warning disable TUnit0055 // Overwriting the Console writer can break TUnit logging
+                Console.SetOut(originalOut);
+#pragma warning restore TUnit0055
+            }
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(exitCode).IsEqualTo(1);
+                _ = await Assert.That(output.ToString()).Contains(expectedOutput);
+                _ = await Assert.That(output.ToString()).DoesNotContain("Mutation score:");
+                _ = await Assert.That(File.Exists(reportPath)).IsFalse();
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Builds a real, on-disk production assembly, a test host that calls it, and a
     /// <c>*.runtimeconfig.json</c> the installed runtime can actually load, inside
     /// <paramref name="testOutputDirectory" />.
     /// </summary>
     /// <returns>The path of the production source file on disk.</returns>
-    private static async Task<string> PrepareTestOutputAsync(string testOutputDirectory)
+    private static async Task<string> PrepareTestOutputAsync(
+        string testOutputDirectory,
+        string testHostSource = TestHostSource
+    )
     {
         var sourcePath = Path.Combine(testOutputDirectory, "Calculator.cs");
         await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
@@ -193,7 +276,7 @@ public class ProgramTests
         await File.WriteAllBytesAsync(Path.Combine(testOutputDirectory, ProductionAssemblyFileName), productionBytes)
             .ConfigureAwait(false);
 
-        var testHostTree = CSharpSyntaxTree.ParseText(TestHostSource, path: "Program.cs");
+        var testHostTree = CSharpSyntaxTree.ParseText(testHostSource, path: "Program.cs");
         var testHostCompilation = CSharpCompilation.Create(
             Path.GetFileNameWithoutExtension(TestHostAssemblyFileName),
             [testHostTree],
