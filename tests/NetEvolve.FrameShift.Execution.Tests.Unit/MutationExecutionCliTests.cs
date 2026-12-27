@@ -385,35 +385,14 @@ public class MutationExecutionCliTests
             var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
             await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
 
-            // Green for the baseline, hangs for every mutant that changes the sum.
-            var hangingHost = $$"""
-                if (new Fixture.Calculator().Add(2, 3) == 5) return 0;
-                System.IO.File.WriteAllText(System.IO.Path.Combine(@"{{processIds.FullName}}", System.Environment.ProcessId.ToString()), "");
-                System.Threading.Thread.Sleep(-1);
-                return 1;
-                """;
-            await PrepareTestOutputAsync(directory.FullName, hangingHost).ConfigureAwait(false);
+            await PrepareTestOutputAsync(directory.FullName, HangingHost(processIds.FullName)).ConfigureAwait(false);
 
             using var cancellationSource = new CancellationTokenSource();
             using var output = new StringWriter();
-            var parsed = ExecutionCliOptions.TryParse(
-                [
-                    "--test-output",
-                    directory.FullName,
-                    "--production-dll",
-                    ProductionAssemblyFileName,
-                    "--test-dll",
-                    TestHostAssemblyFileName,
-                    "--source",
-                    sourcePath,
-                ],
-                out var options,
-                out _
-            );
-            _ = await Assert.That(parsed).IsTrue();
+            var options = ParseOptions(directory.FullName, sourcePath);
 
 #pragma warning disable CA2025 // The run is awaited below, before anything it uses is disposed
-            var run = MutationExecutionCli.RunAsync(options!, output, cancellationSource.Token);
+            var run = MutationExecutionCli.RunAsync(options, output, cancellationSource.Token);
 #pragma warning restore CA2025
 
             while (processIds.GetFiles().Length == 0 && !run.IsCompleted)
@@ -423,30 +402,66 @@ public class MutationExecutionCliTests
 
             await cancellationSource.CancelAsync().ConfigureAwait(false);
 
-            _ = await Assert.That(async () => await run.ConfigureAwait(false)).Throws<OperationCanceledException>();
+            var cancelled = false;
 
-            foreach (var file in processIds.GetFiles())
+            try
             {
-                var id = int.Parse(file.Name, CultureInfo.InvariantCulture);
-                _ = await Assert.That(IsRunning(id)).IsFalse();
+                _ = await run.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(cancelled).IsTrue();
+                _ = await Assert.That(RunningProcessIds(processIds)).IsEmpty();
             }
         }
         finally
         {
-            foreach (var file in processIds.GetFiles())
+            foreach (var id in RunningProcessIds(processIds))
             {
-                var id = int.Parse(file.Name, CultureInfo.InvariantCulture);
-
-                if (IsRunning(id))
-                {
-                    using var leftover = System.Diagnostics.Process.GetProcessById(id);
-                    leftover.Kill(entireProcessTree: true);
-                }
+                using var leftover = System.Diagnostics.Process.GetProcessById(id);
+                leftover.Kill(entireProcessTree: true);
             }
 
             Directory.Delete(directory.FullName, recursive: true);
         }
     }
+
+    /// <summary>
+    /// A test host that is green for the baseline and hangs for every mutant that changes the sum, after
+    /// recording its process id.
+    /// </summary>
+    private static string HangingHost(string processIdDirectory) => $$"""
+        if (new Fixture.Calculator().Add(2, 3) == 5) return 0;
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{{processIdDirectory}}", System.Environment.ProcessId.ToString()), "");
+        System.Threading.Thread.Sleep(-1);
+        return 1;
+        """;
+
+    private static ExecutionCliOptions ParseOptions(string testOutputDirectory, string sourcePath) =>
+        ExecutionCliOptions.TryParse(
+            [
+                "--test-output",
+                testOutputDirectory,
+                "--production-dll",
+                ProductionAssemblyFileName,
+                "--test-dll",
+                TestHostAssemblyFileName,
+                "--source",
+                sourcePath,
+            ],
+            out var options,
+            out var error
+        )
+            ? options
+            : throw new InvalidOperationException($"Fixture options failed to parse: {error}");
+
+    private static List<int> RunningProcessIds(DirectoryInfo processIds) =>
+        [.. processIds.GetFiles().Select(file => int.Parse(file.Name, CultureInfo.InvariantCulture)).Where(IsRunning)];
 
     private static bool IsRunning(int processId)
     {
@@ -504,7 +519,8 @@ public class MutationExecutionCliTests
                         .Text.RegularExpressions.Regex.Matches(
                             output.ReplaceLineEndings("\n"),
                             @"^\[\d+/\d+\].*(\n    .*)*",
-                            System.Text.RegularExpressions.RegexOptions.Multiline,
+                            System.Text.RegularExpressions.RegexOptions.Multiline
+                                | System.Text.RegularExpressions.RegexOptions.ExplicitCapture,
                             TimeSpan.FromSeconds(1)
                         )
                         .Select(match => match.Value.TrimEnd())
