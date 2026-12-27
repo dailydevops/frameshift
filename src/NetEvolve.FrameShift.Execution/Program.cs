@@ -6,13 +6,14 @@
 /// </summary>
 /// <remarks>
 /// The exit code answers "did the run complete", not "did the code pass mutation testing": <c>0</c> means
-/// a score was produced, whatever it is, and a non-zero code means the invocation itself was wrong or the
-/// run was interrupted. Gating a build on a minimum mutation score is a policy decision this CLI
+/// a score was produced, whatever it is, <c>1</c> that the unmutated baseline did not compile, failed or
+/// timed out, <c>2</c> that the invocation itself was wrong and <c>130</c> that the run was interrupted. Gating a build on a minimum mutation score is a policy decision this CLI
 /// deliberately does not make on a caller's behalf, and is left as follow-up work.
 /// </remarks>
 internal static class Program
 {
     private const int SuccessExitCode = 0;
+    private const int BaselineFailedExitCode = 1;
     private const int UsageErrorExitCode = 2;
     private const int CancelledExitCode = 130;
 
@@ -41,9 +42,9 @@ internal static class Program
 
         try
         {
-            _ = await MutationExecutionCli.RunAsync(options, Console.Out).ConfigureAwait(false);
+            var score = await MutationExecutionCli.RunAsync(options, Console.Out).ConfigureAwait(false);
 
-            return SuccessExitCode;
+            return score is null ? BaselineFailedExitCode : SuccessExitCode;
         }
         catch (OperationCanceledException)
         {

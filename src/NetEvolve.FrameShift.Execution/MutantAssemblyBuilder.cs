@@ -58,8 +58,24 @@ internal static class MutantAssemblyBuilder
             return MutantEmitResult.Failed([]);
         }
 
+        return TryEmit(mutatedCompilation, cancellationToken);
+    }
+
+    /// <summary>
+    /// Emits <paramref name="compilation" /> as it is to an in-memory assembly image.
+    /// </summary>
+    /// <param name="compilation">The compilation to emit.</param>
+    /// <param name="cancellationToken">A token observed while binding and emitting.</param>
+    /// <returns>
+    /// The emitted assembly image, or the diagnostics explaining why the compilation does not compile.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="compilation" /> is <see langword="null" />.</exception>
+    public static MutantEmitResult TryEmit(Compilation compilation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+
         using var assemblyStream = new MemoryStream();
-        var emitResult = mutatedCompilation.Emit(assemblyStream, cancellationToken: cancellationToken);
+        var emitResult = compilation.Emit(assemblyStream, cancellationToken: cancellationToken);
 
         return emitResult.Success
             ? MutantEmitResult.Emitted(assemblyStream.ToArray())

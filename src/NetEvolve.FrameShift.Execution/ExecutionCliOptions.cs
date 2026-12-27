@@ -99,9 +99,10 @@ internal sealed class ExecutionCliOptions
                                    the output directory is never read.
           {TestAssemblyFlag}             The file name of the test assembly inside that directory.
           {SourceFlag}              A production source file to compile and generate mutations from.
-                                   Repeatable.
-          {TimeoutFlag}    How long to wait for the test host of a single mutant before it is
-                                   killed and the mutant is reported as timed out. Defaults to {DefaultTimeoutSeconds}.
+                                   Repeatable; pass every source file of the production assembly.
+          {TimeoutFlag}    How long to wait for one test host run before it is killed: the mutant
+                                   is then reported as timed out, the unmutated baseline aborts the
+                                   run. Defaults to {DefaultTimeoutSeconds}.
           {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
                                    '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
           {ReportPathFlag}        The file the end-of-run report is written to. Required for

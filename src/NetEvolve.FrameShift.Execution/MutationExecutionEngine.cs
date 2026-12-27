@@ -160,18 +160,48 @@ internal static class MutationExecutionEngine
             );
         }
 
-        using var workspace = MutantSwapWorkspace.Prepare(
-            testOutputDirectory,
-            productionAssemblyFileName,
-            emitResult.AssemblyBytes!
-        );
-
-        var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
-        var runResult = await ProcessTestHostRunner
-            .RunAsync(testAssemblyPath, timeout, cancellationToken)
+        var runResult = await RunTestHostAsync(
+                emitResult.AssemblyBytes!,
+                testOutputDirectory,
+                productionAssemblyFileName,
+                testAssemblyFileName,
+                timeout,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         return Classify(mutation, runResult);
+    }
+
+    /// <summary>
+    /// Runs the test host against a copy of its build output with the production assembly replaced by
+    /// <paramref name="assemblyBytes" />.
+    /// </summary>
+    /// <param name="assemblyBytes">The production assembly image to run against.</param>
+    /// <param name="testOutputDirectory">The build output directory of the test project.</param>
+    /// <param name="productionAssemblyFileName">The file name of the production assembly inside it.</param>
+    /// <param name="testAssemblyFileName">The file name of the test assembly inside it.</param>
+    /// <param name="timeout">The time to wait for the test host before it is killed.</param>
+    /// <param name="cancellationToken">A token observed while running the host.</param>
+    /// <returns>The outcome of the run.</returns>
+    public static async Task<TestHostRunResult> RunTestHostAsync(
+        byte[] assemblyBytes,
+        string testOutputDirectory,
+        string productionAssemblyFileName,
+        string testAssemblyFileName,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default
+    )
+    {
+        using var workspace = MutantSwapWorkspace.Prepare(
+            testOutputDirectory,
+            productionAssemblyFileName,
+            assemblyBytes
+        );
+
+        var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
+
+        return await ProcessTestHostRunner.RunAsync(testAssemblyPath, timeout, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

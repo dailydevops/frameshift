@@ -33,11 +33,14 @@ internal static class MutationExecutionCli
     /// <param name="options">The parsed command-line options.</param>
     /// <param name="output">Where progress and the final score are written.</param>
     /// <param name="cancellationToken">A token observed between mutants.</param>
-    /// <returns>The aggregated score of the run.</returns>
+    /// <returns>
+    /// The aggregated score of the run, or <see langword="null" /> when the unmutated baseline did not
+    /// compile, failed or timed out. No mutant is executed and no report is written then.
+    /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options" /> or <paramref name="output" /> is <see langword="null" />.
     /// </exception>
-    public static async Task<MutationScore> RunAsync(
+    public static async Task<MutationScore?> RunAsync(
         ExecutionCliOptions options,
         TextWriter output,
         CancellationToken cancellationToken = default
@@ -46,7 +49,14 @@ internal static class MutationExecutionCli
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(output);
 
-        var (compilation, mutations) = CreateMutations(options);
+        var (compilation, sourceTrees) = CreateCompilation(options);
+
+        if (!await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var mutations = CreateMutations(compilation, sourceTrees);
 
         await output
             .WriteLineAsync(
@@ -84,6 +94,65 @@ internal static class MutationExecutionCli
         await WriteReportAsync(options, output, ExecutionReport.FromScore(score)).ConfigureAwait(false);
 
         return score;
+    }
+
+    /// <summary>
+    /// Runs the test host against the unmutated, recompiled production assembly. Without a green run here,
+    /// every mutant would be reported as killed. The recompiled assembly is used on purpose: the original
+    /// one would not reveal that the rebuild from source differs from it.
+    /// </summary>
+    private static async Task<bool> VerifyBaselineAsync(
+        Compilation compilation,
+        ExecutionCliOptions options,
+        TextWriter output,
+        CancellationToken cancellationToken
+    )
+    {
+        var emitResult = MutantAssemblyBuilder.TryEmit(compilation, cancellationToken);
+
+        if (!emitResult.Success)
+        {
+            var errors = emitResult.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            await output
+                .WriteLineAsync(
+                    "Baseline failed: the unmutated production sources do not compile."
+                        + Environment.NewLine
+                        + string.Join(Environment.NewLine, errors)
+                )
+                .ConfigureAwait(false);
+
+            return false;
+        }
+
+        var runResult = await MutationExecutionEngine
+            .RunTestHostAsync(
+                emitResult.AssemblyBytes!,
+                options.TestOutputDirectory,
+                options.ProductionAssemblyFileName,
+                options.TestAssemblyFileName,
+                options.Timeout,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        if (runResult.ExitCode == 0)
+        {
+            return true;
+        }
+
+        var reason = runResult.TimedOut
+            ? string.Create(CultureInfo.InvariantCulture, $"timed out after {options.Timeout.TotalSeconds} second(s)")
+            : string.Create(CultureInfo.InvariantCulture, $"failed with exit code {runResult.ExitCode}");
+        await output
+            .WriteLineAsync(
+                $"Baseline failed: the test host {reason} without any mutation."
+                    + Environment.NewLine
+                    + runResult.StandardOutput
+                    + runResult.StandardError
+            )
+            .ConfigureAwait(false);
+
+        return false;
     }
 
     /// <summary>
@@ -195,14 +264,13 @@ internal static class MutationExecutionCli
             .ConfigureAwait(false);
     }
 
-    private static (
-        CSharpCompilation Compilation,
-        ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> Mutations
-    ) CreateMutations(ExecutionCliOptions options)
+    private static (CSharpCompilation Compilation, ImmutableArray<SyntaxTree> SourceTrees) CreateCompilation(
+        ExecutionCliOptions options
+    )
     {
         var sourceTrees = options
             .SourceFilePaths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path))
-            .ToImmutableArray();
+            .ToImmutableArray<SyntaxTree>();
 
         // The test assembly's own *.deps.json pins the production assembly's identity, including its
         // assembly version, and rejects a same-named file whose version does not match - which a
@@ -227,6 +295,14 @@ internal static class MutationExecutionCli
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         );
 
+        return (compilation, sourceTrees);
+    }
+
+    private static ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> CreateMutations(
+        CSharpCompilation compilation,
+        ImmutableArray<SyntaxTree> sourceTrees
+    )
+    {
         var mutations = ImmutableArray.CreateBuilder<(Mutation, SyntaxTree)>();
 
         foreach (var tree in sourceTrees)
@@ -241,7 +317,7 @@ internal static class MutationExecutionCli
             }
         }
 
-        return (compilation, mutations.ToImmutable());
+        return mutations.ToImmutable();
     }
 
     /// <summary>
