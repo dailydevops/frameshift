@@ -1,0 +1,263 @@
+namespace NetEvolve.FrameShift.Execution.Tests.Unit;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using NetEvolve.FrameShift.Mutations;
+
+/// <summary>
+/// Verifies which mutants <see cref="MutationExecutionCli.RunAsync" /> reports without running a test
+/// host, and that doing so changes neither a verdict nor the score.
+/// </summary>
+public class MutationExecutionCliEquivalenceTests
+{
+    private const string ProductionSource = """
+        namespace Fixture;
+
+        public sealed class Calculator
+        {
+            public int Zero() => 0 + 0;
+
+            public int Absolute() => System.Math.Abs(0 + 0);
+
+            public int One()
+            {
+                return 1;
+                var unused = 2;
+                return unused;
+            }
+
+            public override string ToString() => "calculator";
+        }
+        """;
+
+    // Every test host run appends one character to the log, which makes the number of runs observable.
+    private const string TestHostSource = """
+        System.IO.File.AppendAllText(@"{RunLog}", "x");
+
+        var calculator = new Fixture.Calculator();
+        var passed = calculator.Zero() == 0
+            && calculator.Absolute() == 0
+            && calculator.One() == 1
+            && calculator.ToString() == "calculator";
+
+        return passed ? 0 : 1;
+        """;
+
+    private const string ProductionAssemblyFileName = "Production.dll";
+    private const string TestHostAssemblyFileName = "TestHost.dll";
+    private const string SkippedMarker = "-> Survived (not executed: ";
+    private const string FoldingReason = "the mutated expression folds to the same constant";
+    private const string UnreachableReason = "the mutated statement is already unreachable";
+    private static readonly TimeSpan MutantTimeout = TimeSpan.FromSeconds(30);
+
+    [Test]
+    public async Task RunAsync_ProvablyEquivalentMutants_StartNoTestHostAndPrintTheReason()
+    {
+        using var fixture = await Fixture.CreateAsync().ConfigureAwait(false);
+
+        var (score, lines) = await fixture.RunCliAsync().ConfigureAwait(false);
+
+        var skipped = lines.Where(line => line.Contains(SkippedMarker, StringComparison.Ordinal)).ToArray();
+        var runs = (await File.ReadAllTextAsync(fixture.RunLog).ConfigureAwait(false)).Length;
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(skipped.Any(line => line.Contains(FoldingReason, StringComparison.Ordinal))).IsTrue();
+            _ = await Assert
+                .That(skipped.Any(line => line.Contains(UnreachableReason, StringComparison.Ordinal)))
+                .IsTrue();
+            // One run for the baseline, one for every mutant that compiled and was not skipped.
+            _ = await Assert.That(runs).IsEqualTo(1 + score.Results.Length - score.BuildFailed - skipped.Length);
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_TrivialButObservableMutants_AreExecuted()
+    {
+        using var fixture = await Fixture.CreateAsync().ConfigureAwait(false);
+
+        var (score, lines) = await fixture.RunCliAsync().ConfigureAwait(false);
+
+        var toStringResult = score.Results.First(result => GetLine(result) == GetLineOf("ToString"));
+        var argumentLines = lines.Where(line => line.Contains("'+ => -' -> ", StringComparison.Ordinal)).ToArray();
+
+        using (Assert.Multiple())
+        {
+            // The classifier calls every ToString mutant trivial, yet a test kills it.
+            _ = await Assert.That(toStringResult.Verdict).IsEqualTo(MutantVerdict.Killed);
+            // A folded argument can still differ through [CallerArgumentExpression].
+            _ = await Assert.That(argumentLines.Length).IsEqualTo(2);
+            _ = await Assert
+                .That(argumentLines.Count(line => line.Contains(SkippedMarker, StringComparison.Ordinal)))
+                .IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_Score_EqualsARunThatExecutesEveryMutant()
+    {
+        using var fixture = await Fixture.CreateAsync().ConfigureAwait(false);
+
+        var (score, _) = await fixture.RunCliAsync().ConfigureAwait(false);
+        var executed = await fixture.ExecuteEveryMutantAsync().ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert
+                .That(score.Results.Select(result => result.Verdict))
+                .IsEquivalentTo(executed.Results.Select(result => result.Verdict));
+            _ = await Assert.That(score.Score).IsEqualTo(executed.Score);
+        }
+    }
+
+    [Test]
+    public async Task ExecuteViaTestHostAsync_EquivalentMutantThatDoesNotCompile_IsStillBuildFailed()
+    {
+        var tree = CSharpSyntaxTree.ParseText(ProductionSource, path: "Calculator.cs");
+        var literal = (await tree.GetRootAsync().ConfigureAwait(false))
+            .DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax>()
+            .First();
+        var mutation = new Mutation(
+            MutationKind.NumericLiteral,
+            "test.unbound-replacement",
+            "0 => Unbound",
+            literal,
+            SyntaxFactory.IdentifierName("Unbound")
+        );
+
+        var result = await MutationExecutionEngine
+            .ExecuteViaTestHostAsync(
+                CreateCompilation(tree),
+                mutation,
+                tree,
+                Path.GetTempPath(),
+                ProductionAssemblyFileName,
+                TestHostAssemblyFileName,
+                MutantTimeout,
+                equivalenceReason: FoldingReason
+            )
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.BuildFailed);
+    }
+
+    private static int GetLine(MutantExecutionResult result) =>
+        result.Mutation.Location.GetLineSpan().StartLinePosition.Line;
+
+    private static int GetLineOf(string text) =>
+        Array.FindIndex(ProductionSource.Split('\n'), line => line.Contains(text, StringComparison.Ordinal));
+
+    private static CSharpCompilation CreateCompilation(SyntaxTree tree) =>
+        CSharpCompilation.Create(
+            Path.GetFileNameWithoutExtension(ProductionAssemblyFileName),
+            [tree],
+            RuntimeReferences.Default,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        );
+
+    private static byte[] Emit(Compilation compilation)
+    {
+        using var stream = new MemoryStream();
+        var emitResult = compilation.Emit(stream);
+
+        return emitResult.Success
+            ? stream.ToArray()
+            : throw new InvalidOperationException(
+                "Fixture failed to compile: " + string.Join("; ", emitResult.Diagnostics)
+            );
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("frameshift-cli-equivalence-");
+
+        private string SourcePath => Path.Combine(_directory.FullName, "Calculator.cs");
+
+        public string RunLog => Path.Combine(_directory.FullName, "runs.log");
+
+        public static async Task<Fixture> CreateAsync()
+        {
+            var fixture = new Fixture();
+            await fixture.WriteAsync().ConfigureAwait(false);
+
+            return fixture;
+        }
+
+        public async Task<(MutationScore Score, string[] Lines)> RunCliAsync()
+        {
+            var parsed = ExecutionCliOptions.TryParse(
+                [
+                    "--test-output",
+                    _directory.FullName,
+                    "--production-dll",
+                    ProductionAssemblyFileName,
+                    "--test-dll",
+                    TestHostAssemblyFileName,
+                    "--source",
+                    SourcePath,
+                ],
+                out var options,
+                out var error
+            );
+
+            if (!parsed)
+            {
+                throw new InvalidOperationException($"Fixture options failed to parse: {error}");
+            }
+
+            using var output = new StringWriter();
+            var score = await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false);
+
+            return (score!, output.ToString().Split('\n'));
+        }
+
+        public async Task<MutationScore> ExecuteEveryMutantAsync()
+        {
+            var tree = CSharpSyntaxTree.ParseText(ProductionSource, path: SourcePath);
+            var compilation = CreateCompilation(tree);
+            var mutations = MutantGenerator.CreateMutations(
+                (await tree.GetRootAsync().ConfigureAwait(false)),
+                compilation.GetSemanticModel(tree),
+                CancellationToken.None
+            );
+
+            return await MutationExecutionEngine
+                .RunViaTestHostAsync(
+                    compilation,
+                    mutations,
+                    tree,
+                    _directory.FullName,
+                    ProductionAssemblyFileName,
+                    TestHostAssemblyFileName,
+                    MutantTimeout
+                )
+                .ConfigureAwait(false);
+        }
+
+        public void Dispose() => _directory.Delete(recursive: true);
+
+        private async Task WriteAsync()
+        {
+            await File.WriteAllTextAsync(SourcePath, ProductionSource).ConfigureAwait(false);
+
+            var production = Emit(CreateCompilation(CSharpSyntaxTree.ParseText(ProductionSource)));
+            await File.WriteAllBytesAsync(Path.Combine(_directory.FullName, ProductionAssemblyFileName), production)
+                .ConfigureAwait(false);
+
+            var testHost = CSharpCompilation.Create(
+                Path.GetFileNameWithoutExtension(TestHostAssemblyFileName),
+                [CSharpSyntaxTree.ParseText(TestHostSource.Replace("{RunLog}", RunLog, StringComparison.Ordinal))],
+                RuntimeReferences.Default.Add(MetadataReference.CreateFromImage(production)),
+                new CSharpCompilationOptions(OutputKind.ConsoleApplication)
+            );
+            await File.WriteAllBytesAsync(Path.Combine(_directory.FullName, TestHostAssemblyFileName), Emit(testHost))
+                .ConfigureAwait(false);
+
+            File.Copy(
+                Path.ChangeExtension(typeof(Fixture).Assembly.Location, ".runtimeconfig.json"),
+                Path.Combine(_directory.FullName, Path.ChangeExtension(TestHostAssemblyFileName, ".runtimeconfig.json"))
+            );
+        }
+    }
+}

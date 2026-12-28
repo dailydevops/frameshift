@@ -138,6 +138,10 @@ internal static class MutationExecutionEngine
     /// </param>
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
     /// <param name="testArguments">Arguments appended to the test host command line.</param>
+    /// <param name="equivalenceReason">
+    /// Why the mutant cannot change behaviour, when that is proven. It is then reported as survived without
+    /// a test host run, provided it compiles.
+    /// </param>
     /// <param name="cancellationToken">A token observed while building the mutant and running the host.</param>
     /// <returns>The execution-based result of the mutant.</returns>
     public static async Task<MutantExecutionResult> ExecuteViaTestHostAsync(
@@ -150,6 +154,7 @@ internal static class MutationExecutionEngine
         TimeSpan timeout,
         PhaseTimings? timings = null,
         ImmutableArray<string> testArguments = default,
+        string? equivalenceReason = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -166,6 +171,14 @@ internal static class MutationExecutionEngine
                 failure: null,
                 DescribeDiagnostics(emitResult.Diagnostics)
             );
+        }
+
+        if (equivalenceReason is not null)
+        {
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            {
+                EquivalenceReason = equivalenceReason,
+            };
         }
 
         var runResult = await RunTestHostAsync(
