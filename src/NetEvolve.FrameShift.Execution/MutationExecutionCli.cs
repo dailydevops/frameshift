@@ -118,6 +118,7 @@ internal static class MutationExecutionCli
                             options.TestAssemblyFileName,
                             options.Timeout,
                             timings,
+                            options.TestArguments,
                             token
                         )
                         .ConfigureAwait(false);
@@ -177,6 +178,7 @@ internal static class MutationExecutionCli
                 options.ProductionAssemblyFileName,
                 options.TestAssemblyFileName,
                 options.Timeout,
+                testArguments: options.TestArguments,
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);

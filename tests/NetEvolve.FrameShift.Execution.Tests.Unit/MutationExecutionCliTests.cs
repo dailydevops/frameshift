@@ -541,6 +541,49 @@ public class MutationExecutionCliTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_TestArguments_ReachTheBaselineAndEveryMutantUnchanged()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-test-args-");
+        var invocations = directory.CreateSubdirectory("invocations");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+
+            var recordingHost = $$"""
+                System.IO.File.WriteAllLines(System.IO.Path.Combine(@"{{invocations.FullName}}", System.Guid.NewGuid().ToString()), args);
+                return 0;
+                """;
+            await PrepareTestOutputAsync(directory.FullName, recordingHost).ConfigureAwait(false);
+
+            string[] expected = ["--filter", "a value with \"quotes\" and spaces", "--source", ""];
+            var (score, _) = await RunWithReportOptionsAsync(
+                    directory.FullName,
+                    sourcePath,
+                    [.. expected.SelectMany(value => new[] { "--test-arg", value })]
+                )
+                .ConfigureAwait(false);
+
+            var recorded = invocations.GetFiles().Select(file => File.ReadAllLines(file.FullName)).ToList();
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(recorded.Count).IsEqualTo(score.Survived + 1);
+
+                foreach (var arguments in recorded)
+                {
+                    _ = await Assert.That(string.Join('|', arguments)).IsEqualTo(string.Join('|', expected));
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
     private static async Task<(MutationScore Score, string Output)> RunWithReportOptionsAsync(
         string testOutputDirectory,
         string sourcePath,

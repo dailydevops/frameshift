@@ -16,6 +16,7 @@ internal sealed class ExecutionCliOptions
     private const string ProductionAssemblyFlag = "--production-dll";
     private const string TestAssemblyFlag = "--test-dll";
     private const string SourceFlag = "--source";
+    private const string TestArgumentFlag = "--test-arg";
     private const string TimeoutFlag = "--timeout-seconds";
     private const string WorkersFlag = "--workers";
     private const string ReportFormatFlag = "--report-format";
@@ -34,6 +35,7 @@ internal sealed class ExecutionCliOptions
         ImmutableArray<string> sourceFilePaths,
         TimeSpan timeout,
         int workers,
+        ImmutableArray<string> testArguments,
         ReportFormat reportFormat,
         string? reportPath
     )
@@ -44,6 +46,7 @@ internal sealed class ExecutionCliOptions
         SourceFilePaths = sourceFilePaths;
         Timeout = timeout;
         Workers = workers;
+        TestArguments = testArguments;
         ReportFormat = reportFormat;
         ReportPath = reportPath;
     }
@@ -81,6 +84,11 @@ internal sealed class ExecutionCliOptions
     public int Workers { get; }
 
     /// <summary>
+    /// Gets the arguments passed to every test host, unchanged and in the order given.
+    /// </summary>
+    public ImmutableArray<string> TestArguments { get; }
+
+    /// <summary>
     /// Gets the format the end-of-run report is written in. Defaults to <see cref="ReportFormat.Console" />.
     /// </summary>
     public ReportFormat ReportFormat { get; }
@@ -98,7 +106,7 @@ internal sealed class ExecutionCliOptions
     /// The usage text printed on a parse failure or an explicit <c>--help</c>.
     /// </summary>
     public static string Usage => $"""
-        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
+        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
 
           {TestOutputFlag}         The build output directory of the test project (contains the test
                                    assembly, the production assembly and every dependency of both).
@@ -114,6 +122,8 @@ internal sealed class ExecutionCliOptions
           {WorkersFlag}            How many mutants are executed at the same time. Defaults to half the
                                    processors, at least 1. Use 1 if the tests share ports, databases or
                                    files with fixed paths.
+          {TestArgumentFlag}           An argument passed unchanged to every test host, e.g. a fail-fast flag
+                                   of the test framework. Repeatable.
           {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
                                    '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
           {ReportPathFlag}        The file the end-of-run report is written to. Required for
@@ -156,6 +166,7 @@ internal sealed class ExecutionCliOptions
             raw.SourceFilePaths.ToImmutable(),
             TimeSpan.FromSeconds(raw.TimeoutSeconds),
             raw.Workers,
+            raw.TestArguments.ToImmutable(),
             raw.ReportFormat,
             raw.ReportPath
         );
@@ -168,6 +179,7 @@ internal sealed class ExecutionCliOptions
         raw = new RawOptions
         {
             SourceFilePaths = ImmutableArray.CreateBuilder<string>(),
+            TestArguments = ImmutableArray.CreateBuilder<string>(),
             TimeoutSeconds = DefaultTimeoutSeconds,
             Workers = Math.Max(1, Environment.ProcessorCount / 2),
             ReportFormat = ReportFormat.Console,
@@ -212,6 +224,9 @@ internal sealed class ExecutionCliOptions
                 break;
             case SourceFlag:
                 raw.SourceFilePaths.Add(value);
+                break;
+            case TestArgumentFlag:
+                raw.TestArguments.Add(value);
                 break;
             case TimeoutFlag:
                 if (!TryParseTimeoutSeconds(value, out var timeoutSeconds, out error))
@@ -394,6 +409,8 @@ internal sealed class ExecutionCliOptions
         public string? TestAssemblyFileName { get; set; }
 
         public required ImmutableArray<string>.Builder SourceFilePaths { get; init; }
+
+        public required ImmutableArray<string>.Builder TestArguments { get; init; }
 
         public int TimeoutSeconds { get; set; }
 

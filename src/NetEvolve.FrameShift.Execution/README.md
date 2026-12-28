@@ -106,7 +106,7 @@ the test host against it. If that build does not compile, or the test host fails
 and no report are produced, and the exit code is `1`.
 
 ```text
-Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -122,6 +122,8 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
+  --test-arg           An argument passed unchanged to every test host, e.g. a fail-fast flag
+                           of the test framework. Repeatable.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -141,6 +143,33 @@ Test suites that share fixed ports, databases or absolute paths can disturb each
 `Killed` verdicts. Use `--workers 1` for them. Parallel test hosts also compete for the processors: a
 test suite that already uses all of them runs slower per mutant and can exceed `--timeout-seconds`, so
 a mutant that would survive is reported as `Timed out`. Raise the timeout or lower `--workers` then.
+
+### Test host arguments
+
+Each `--test-arg` value is appended unchanged to `dotnet exec <test.dll>`, in the given order, for the
+baseline and for every mutant. One failing test is enough to kill a mutant, so stopping at the first
+failure saves time. `frameshift` does not detect the framework and passes no flag by itself.
+
+| Framework (checked version)             | Arguments                                                   |
+| --------------------------------------- | ----------------------------------------------------------- |
+| TUnit 1.95.10                           | `--test-arg --fail-fast`                                    |
+| xUnit v3 4.0.4, native runner           | `--test-arg -stopOnFail`                                    |
+| xUnit v3 4.0.4, Testing Platform runner | `--test-arg --stop-on-fail --test-arg on`                   |
+| MSTest 4.5.3, MSTest runner             | `--test-arg --maximum-failed-tests --test-arg 1`            |
+| NUnit 5.0.0, NUnit3TestAdapter 6.4.0    | `--test-arg --settings --test-arg <absolute .runsettings>`  |
+
+For NUnit, the settings file sets `StopOnError`:
+
+```xml
+<RunSettings>
+  <NUnit>
+    <StopOnError>true</StopOnError>
+  </NUnit>
+</RunSettings>
+```
+
+xUnit v2 has no entry: its test assembly is not a test host. Run with `dotnet exec` it exits with `0`
+without executing a test, so every mutant is reported as survived.
 
 ### Timings
 
