@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.CSharp;
 /// <see cref="MutationExecutionCli" /> itself performs - recompiling the source, generating mutations,
 /// running each through the real test host subprocess, and reporting progress and the final score.
 /// </summary>
-public class MutationExecutionCliTests
+public partial class MutationExecutionCliTests
 {
     private const string GitHubStepSummaryConstraintKey = nameof(MutationExecutionCliTests) + ".GITHUB_STEP_SUMMARY";
 
@@ -570,7 +570,8 @@ public class MutationExecutionCliTests
 
             using (Assert.Multiple())
             {
-                _ = await Assert.That(recorded.Count).IsEqualTo(score.Survived + 1);
+                // Every mutant survives; the two other runs are the baseline and the one without an active mutant.
+                _ = await Assert.That(recorded.Count).IsEqualTo(score.Survived + 2);
 
                 foreach (var arguments in recorded)
                 {
@@ -674,9 +675,13 @@ public class MutationExecutionCliTests
         return (score!, output.ToString());
     }
 
-    private static async Task PrepareTestOutputAsync(string testOutputDirectory, string testHostSource = TestHostSource)
+    private static async Task PrepareTestOutputAsync(
+        string testOutputDirectory,
+        string testHostSource = TestHostSource,
+        string productionSource = ProductionSource
+    )
     {
-        var productionTree = CSharpSyntaxTree.ParseText(ProductionSource, path: "Production.cs");
+        var productionTree = CSharpSyntaxTree.ParseText(productionSource, path: "Production.cs");
         var productionCompilation = CSharpCompilation.Create(
             Path.GetFileNameWithoutExtension(ProductionAssemblyFileName),
             [productionTree],

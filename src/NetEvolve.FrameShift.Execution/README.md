@@ -4,9 +4,9 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/NetEvolve.FrameShift.Execution.svg)](https://www.nuget.org/packages/NetEvolve.FrameShift.Execution/)
 [![License](https://img.shields.io/github/license/dailydevops/frameshift.svg)](https://github.com/dailydevops/frameshift/blob/main/LICENSE)
 
-`frameshift` is a .NET tool that runs execution-based mutation verification: it recompiles a
-production source file with one mutation applied at a time, runs the already-built test project
-against each mutant, and reports whether the test suite actually kills it. Where the
+`frameshift` is a .NET tool that runs execution-based mutation verification: it compiles the
+mutants of the production sources, runs the already-built test project against each of them, and
+reports whether the test suite actually kills it. Where the
 [`NetEvolve.FrameShift`](https://www.nuget.org/packages/NetEvolve.FrameShift/) analyzer answers
 "is this mutation point reachable from any test" at build time without executing anything, this
 tool answers the stronger question - "does the test suite actually fail" - by running the tests
@@ -14,8 +14,8 @@ for real, against every generated mutant.
 
 ## Features
 
-- Real execution, not static reachability - every mutant is recompiled and its already-built test
-  project's own test host is run against it as a real subprocess, so the verdict is "did a test
+- Real execution, not static reachability - every mutant is compiled and the already-built test
+  project's own test host is run against it as a real subprocess of its own, so the verdict is "did a test
   actually fail", not an approximation.
 - Test-framework agnostic - the test host is run exactly as its own runner would, and only its
   process exit code is read, so any framework the test project already uses works unmodified.
@@ -134,11 +134,34 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            named by the GITHUB_STEP_SUMMARY environment variable.
 ```
 
+### Switching and rebuilding
+
+Most mutants are compiled together into one assembly, in which the environment variable
+`FRAMESHIFT_ACTIVE_MUTANT` selects at most one of them; `frameshift` sets it for every test host. Mutants
+that cannot be switched without changing their behavior, for example in constants or expression trees, are
+built on their own, each with a fresh copy of the test output. The output tells how many mutants took which
+path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
+
+The run without an active mutant gets the whole `--timeout-seconds`, like the baseline; every mutant gets the
+[timeout per mutant](#timeout-per-mutant).
+
+The assembly with all mutants is built with the same optimization level as every other build and first run without an active mutant. If it does
+not compile or the test host does not pass with it, a warning is printed and every mutant is built on its own.
+
+Each mutant still runs in a new test host process, so no static state is carried over. The copy of the test
+output is reused, though: each worker keeps one for all the mutants it switches. **A test that leaves files
+behind in its output directory, or changes files there, can influence later mutants** and cause false
+`Killed` or `Survived` verdicts. Such tests have to clean up after themselves, or use a new temporary
+directory.
+
+A test that starts another process with an environment of its own has to pass `FRAMESHIFT_ACTIVE_MUTANT` on,
+otherwise the production code in that process runs unmutated.
+
 ### Parallel execution
 
 Mutants are executed in parallel, by default on half the processors; `--workers` changes that and
-`--workers 1` executes them one after another. Every mutant has its own copy of the test output and
-its own test host process, and reports list the mutants in the same order for any number of workers.
+`--workers 1` executes them one after another. Mutants running at the same time never share a copy of
+the test output, every mutant has its own test host process, and reports list the mutants in the same order for any number of workers.
 Progress is written as mutants finish.
 
 Test suites that share fixed ports, databases or absolute paths can disturb each other and cause false
@@ -157,7 +180,7 @@ derived one.
 ### Test host arguments
 
 Each `--test-arg` value is appended unchanged to `dotnet exec <test.dll>`, in the given order, for the
-baseline and for every mutant. One failing test is enough to kill a mutant, so stopping at the first
+baseline, the run without an active mutant and every mutant. One failing test is enough to kill a mutant, so stopping at the first
 failure saves time. `frameshift` does not detect the framework and passes no flag by itself.
 
 | Framework (checked version)             | Arguments                                                   |
@@ -202,7 +225,8 @@ turn it into `Timed out` or `Killed`.
 
 Every completed run ends its progress output with the baseline duration, the total duration, the mutants
 executed per second and the time spent compiling mutants, preparing the copies of the test output
-(including their removal) and running the test host. The three phase times are accumulated over all
+(including their removal) and running the test host. The mutants per second include building and checking
+the assembly with all mutants. The three phase times are accumulated over all
 mutants, without the baseline, so they can exceed the wall-clock time once runs overlap. Timings are not
 part of the reports.
 

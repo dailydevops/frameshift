@@ -9,11 +9,18 @@ internal sealed class PhaseTimings
     private long _emitTicks;
     private long _workspaceTicks;
     private long _testHostTicks;
+    private int _emits;
 
     /// <summary>
     /// Gets the time spent compiling mutants.
     /// </summary>
     public TimeSpan Emit => TimeSpan.FromTicks(Interlocked.Read(ref _emitTicks));
+
+    /// <summary>
+    /// Gets how often <see cref="AddEmit" /> was called: once per mutant built on its own and once for the
+    /// schemata assembly, whatever its retries.
+    /// </summary>
+    public int Emits => Volatile.Read(ref _emits);
 
     /// <summary>
     /// Gets the time spent creating and removing the copies of the test output directory.
@@ -29,7 +36,11 @@ internal sealed class PhaseTimings
     /// Adds to <see cref="Emit" />. Safe to call from several workers at once.
     /// </summary>
     /// <param name="elapsed">The time to add.</param>
-    public void AddEmit(TimeSpan elapsed) => Interlocked.Add(ref _emitTicks, elapsed.Ticks);
+    public void AddEmit(TimeSpan elapsed)
+    {
+        _ = Interlocked.Increment(ref _emits);
+        _ = Interlocked.Add(ref _emitTicks, elapsed.Ticks);
+    }
 
     /// <summary>
     /// Adds to <see cref="Workspace" />. Safe to call from several workers at once.
