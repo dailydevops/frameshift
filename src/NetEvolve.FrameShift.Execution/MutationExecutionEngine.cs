@@ -137,6 +137,7 @@ internal static class MutationExecutionEngine
     /// The time to wait for the test host before it is killed and the mutant is reported as timed out.
     /// </param>
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
+    /// <param name="testArguments">Arguments appended to the test host command line.</param>
     /// <param name="cancellationToken">A token observed while building the mutant and running the host.</param>
     /// <returns>The execution-based result of the mutant.</returns>
     public static async Task<MutantExecutionResult> ExecuteViaTestHostAsync(
@@ -148,6 +149,7 @@ internal static class MutationExecutionEngine
         string testAssemblyFileName,
         TimeSpan timeout,
         PhaseTimings? timings = null,
+        ImmutableArray<string> testArguments = default,
         CancellationToken cancellationToken = default
     )
     {
@@ -173,6 +175,7 @@ internal static class MutationExecutionEngine
                 testAssemblyFileName,
                 timeout,
                 timings,
+                testArguments,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -190,6 +193,7 @@ internal static class MutationExecutionEngine
     /// <param name="testAssemblyFileName">The file name of the test assembly inside it.</param>
     /// <param name="timeout">The time to wait for the test host before it is killed.</param>
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
+    /// <param name="testArguments">Arguments appended to the test host command line.</param>
     /// <param name="cancellationToken">A token observed while running the host.</param>
     /// <returns>The outcome of the run.</returns>
     public static async Task<TestHostRunResult> RunTestHostAsync(
@@ -199,6 +203,7 @@ internal static class MutationExecutionEngine
         string testAssemblyFileName,
         TimeSpan timeout,
         PhaseTimings? timings = null,
+        ImmutableArray<string> testArguments = default,
         CancellationToken cancellationToken = default
     )
     {
@@ -211,7 +216,7 @@ internal static class MutationExecutionEngine
             var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
 
             return await ProcessTestHostRunner
-                .RunAsync(testAssemblyPath, timeout, cancellationToken)
+                .RunAsync(testAssemblyPath, timeout, testArguments, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
