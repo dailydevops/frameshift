@@ -53,7 +53,14 @@ internal sealed class SwitchedExecution : IDisposable
         _mutantTimeout = mutantTimeout;
         _timings = timings;
         _equivalent = equivalent;
+        MutantArguments = options.TestArguments;
     }
+
+    /// <summary>
+    /// Gets or sets the arguments of every mutant run. Unlike the run without an active mutant, such a run may
+    /// stop at the first failing test.
+    /// </summary>
+    public ImmutableArray<string> MutantArguments { get; set; }
 
     /// <summary>
     /// Gets the number of mutants executed by switching.
@@ -155,7 +162,7 @@ internal sealed class SwitchedExecution : IDisposable
                     _options.TestAssemblyFileName,
                     _mutantTimeout,
                     _timings,
-                    _options.TestArguments,
+                    MutantArguments,
                     reason,
                     cancellationToken
                 )
@@ -171,7 +178,7 @@ internal sealed class SwitchedExecution : IDisposable
                 .RunAsync(
                     Path.Combine(workspace.Directory, _options.TestAssemblyFileName),
                     _mutantTimeout,
-                    _options.TestArguments,
+                    MutantArguments,
                     activeMutant: id,
                     cancellationToken: cancellationToken
                 )

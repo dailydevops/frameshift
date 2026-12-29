@@ -28,6 +28,7 @@ for real, against every generated mutant.
 - A provably equivalent mutant is not executed, see [Equivalent mutants](#equivalent-mutants).
 - A mutant no test executes is not executed either, see [Mutants no test executes](#mutants-no-test-executes).
 - Neither is a mutant whose value never differs, see [Mutants that never change a value](#mutants-that-never-change-a-value).
+- A mutant run stops at the first failing test, see [Stopping at the first failure](#stopping-at-the-first-failure).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -126,8 +127,8 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
-  --test-arg           An argument passed unchanged to every test host, e.g. a fail-fast flag
-                           of the test framework. Repeatable.
+  --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
+                           stop at the first failing test without one.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -182,26 +183,40 @@ derived one.
 ### Test host arguments
 
 Each `--test-arg` value is appended unchanged to `dotnet exec <test.dll>`, in the given order, for the
-baseline, the run without an active mutant and every mutant. One failing test is enough to kill a mutant, so stopping at the first
-failure saves time. `frameshift` does not detect the framework and passes no flag by itself.
+baseline, the run without an active mutant and every mutant.
 
-| Framework (checked version)             | Arguments                                                   |
-| --------------------------------------- | ----------------------------------------------------------- |
-| TUnit 1.95.10                           | `--test-arg --fail-fast`                                    |
-| xUnit v3 4.0.4, native runner           | `--test-arg -stopOnFail`                                    |
-| xUnit v3 4.0.4, Testing Platform runner | `--test-arg --stop-on-fail --test-arg on`                   |
-| MSTest 4.5.3, MSTest runner             | `--test-arg --maximum-failed-tests --test-arg 1`            |
-| NUnit 5.0.0, NUnit3TestAdapter 6.4.0    | `--test-arg --settings --test-arg <absolute .runsettings>`  |
+### Stopping at the first failure
 
-For NUnit, the settings file sets `StopOnError`:
+One failing test is enough to kill a mutant, so every mutant run stops there by default. `frameshift` recognises
+the test framework by its assembly in the test output and appends the matching argument after those of
+`--test-arg`. The baseline and the run without an active mutant still execute the whole suite.
 
-```xml
-<RunSettings>
-  <NUnit>
-    <StopOnError>true</StopOnError>
-  </NUnit>
-</RunSettings>
+| Framework (checked version)             | Recognised by                                           | Argument of a mutant run                      |
+| --------------------------------------- | ------------------------------------------------------- | --------------------------------------------- |
+| TUnit 1.95.10                           | `TUnit.Engine.dll`                                      | `--fail-fast`                                 |
+| xUnit v3 4.0.4, Testing Platform runner | `xunit.v3.core.dll`                                     | `--stop-on-fail on`                           |
+| xUnit v3 4.0.4, native runner           | `xunit.v3.core.dll`                                     | `-stopOnFail`                                 |
+| MSTest 4.5.3, MSTest runner             | `MSTest.TestFramework.dll`                              | `--maximum-failed-tests 1`                    |
+| MSTest 3.10.4, MSTest runner            | `Microsoft.VisualStudio.TestPlatform.TestFramework.dll` | `--maximum-failed-tests 1`                    |
+| NUnit 5.0.0, NUnit3TestAdapter 6.4.0    | `NUnit3.TestAdapter.dll`                                | `--settings <file>`, which sets `StopOnError` |
+
+Before the first mutant, the test host runs the unmutated assembly once more with that argument. Only if it passes
+is the argument used, because a host that does not know it would fail and report every mutant as killed. The
+output says which argument is used, or why mutant runs do not stop early:
+
+```text
+Mutant runs stop at the first failing test: --fail-fast
 ```
+
+Nothing is added when `--test-arg` already passes `--fail-fast`, `-stopOnFail`, `--stop-on-fail` or
+`--maximum-failed-tests`, and for NUnit when `--settings` or the environment variable
+`TESTINGPLATFORM_VSTESTBRIDGE_RUNSETTINGS_FILE` names run settings. To stop early with your own NUnit settings,
+set `<StopOnError>true</StopOnError>` in their `<NUnit>` element. There is no switch to turn the default off.
+
+A stopped run exits with a failure and counts as `Killed`. A mutant that fails one test and hangs in a later one
+is therefore `Killed`, not `Timed out`. Tests that the framework cancels or never starts do not run their clean
+up, which matters if they leave files in the output directory, see
+[Switching and rebuilding](#switching-and-rebuilding).
 
 xUnit v2 has no entry: its test assembly is not a test host. Run with `dotnet exec` it exits with `0`
 without executing a test, so every mutant is reported as survived.

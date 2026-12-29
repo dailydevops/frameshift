@@ -89,6 +89,12 @@ internal sealed class ExecutionCliOptions
     public ImmutableArray<string> TestArguments { get; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether mutant runs stop at the first failing test, see
+    /// <see cref="Execution.FailFast" />. There is no flag for it: tests switch it off to compare the verdicts.
+    /// </summary>
+    public bool StopAtFirstFailure { get; set; } = true;
+
+    /// <summary>
     /// Gets the format the end-of-run report is written in. Defaults to <see cref="ReportFormat.Console" />.
     /// </summary>
     public ReportFormat ReportFormat { get; }
@@ -123,8 +129,8 @@ internal sealed class ExecutionCliOptions
           {WorkersFlag}            How many mutants are executed at the same time. Defaults to half the
                                    processors, at least 1. Use 1 if the tests share ports, databases or
                                    files with fixed paths.
-          {TestArgumentFlag}           An argument passed unchanged to every test host, e.g. a fail-fast flag
-                                   of the test framework. Repeatable.
+          {TestArgumentFlag}           An argument passed unchanged to every test host. Repeatable. Mutant runs
+                                   stop at the first failing test without one.
           {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
                                    '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
           {ReportPathFlag}        The file the end-of-run report is written to. Required for
