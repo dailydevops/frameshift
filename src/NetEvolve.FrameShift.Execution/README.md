@@ -106,7 +106,7 @@ the test host against it. If that build does not compile, or the test host fails
 and no report are produced, and the exit code is `1`.
 
 ```text
-Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -119,6 +119,9 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
                            is then reported as timed out, the unmutated baseline aborts the
                            run. Defaults to 60.
+  --workers            How many mutants are executed at the same time. Defaults to half the
+                           processors, at least 1. Use 1 if the tests share ports, databases or
+                           files with fixed paths.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -126,6 +129,18 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            omitted; ignored for 'github-summary', which always appends to the file
                            named by the GITHUB_STEP_SUMMARY environment variable.
 ```
+
+### Parallel execution
+
+Mutants are executed in parallel, by default on half the processors; `--workers` changes that and
+`--workers 1` executes them one after another. Every mutant has its own copy of the test output and
+its own test host process, and reports list the mutants in the same order for any number of workers.
+Progress is written as mutants finish.
+
+Test suites that share fixed ports, databases or absolute paths can disturb each other and cause false
+`Killed` verdicts. Use `--workers 1` for them. Parallel test hosts also compete for the processors: a
+test suite that already uses all of them runs slower per mutant and can exceed `--timeout-seconds`, so
+a mutant that would survive is reported as `Timed out`. Raise the timeout or lower `--workers` then.
 
 ### Timings
 

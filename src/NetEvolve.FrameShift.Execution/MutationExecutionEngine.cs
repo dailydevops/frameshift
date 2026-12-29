@@ -154,7 +154,7 @@ internal static class MutationExecutionEngine
         var emitStart = Stopwatch.GetTimestamp();
         var emitResult = MutantAssemblyBuilder.TryEmit(compilation, mutation, originalTree, cancellationToken);
 
-        timings?.Emit += Stopwatch.GetElapsedTime(emitStart);
+        timings?.AddEmit(Stopwatch.GetElapsedTime(emitStart));
 
         if (!emitResult.Success)
         {
@@ -219,12 +219,10 @@ internal static class MutationExecutionEngine
             var cleanupStart = Stopwatch.GetTimestamp();
             workspace.Dispose();
 
-            if (timings is not null)
-            {
-                timings.TestHost += Stopwatch.GetElapsedTime(hostStart, cleanupStart);
-                timings.Workspace +=
-                    Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart);
-            }
+            timings?.AddTestHost(Stopwatch.GetElapsedTime(hostStart, cleanupStart));
+            timings?.AddWorkspace(
+                Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart)
+            );
         }
     }
 

@@ -1,4 +1,4 @@
-﻿Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+﻿Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -11,6 +11,9 @@
   --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
                            is then reported as timed out, the unmutated baseline aborts the
                            run. Defaults to 60.
+  --workers            How many mutants are executed at the same time. Defaults to half the
+                           processors, at least 1. Use 1 if the tests share ports, databases or
+                           files with fixed paths.
   --report-format      The format of the end-of-run report: 'console', 'html',
                            'markdown' or 'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for
