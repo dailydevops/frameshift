@@ -305,7 +305,10 @@ internal static class MutationExecutionCli
         MutantExecutionResult result
     )
     {
-        var notExecuted = result.EquivalenceReason is { } reason ? $" (not executed: {reason})" : null;
+        var notExecuted =
+            result.Unreached ? " (not executed by any test)"
+            : result.EquivalenceReason is { } reason ? $" (not executed: {reason})"
+            : null;
         var block =
             $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}{notExecuted}";
 

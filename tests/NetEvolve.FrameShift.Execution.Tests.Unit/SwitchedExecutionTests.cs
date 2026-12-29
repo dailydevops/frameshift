@@ -145,6 +145,52 @@ public class SwitchedExecutionTests
         }
     }
 
+    [Test]
+    public async Task ExecuteAsync_UnreachedMutants_HaveTheVerdictOfTheirOwnBuild()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-switched-unreached-");
+
+        try
+        {
+            var (compilation, mutations) = await PrepareAsync(
+                    directory.FullName,
+                    "namespace Fixture; public static class Subject { public static readonly int Offset = 2 * 3; "
+                        + "public static int F(int a) => a + Offset; public static int Unused(int a) => a - 1; }",
+                    "namespace Fixture; public static class Probe { public static string Run() => \"\" + Subject.F(5); }"
+                )
+                .ConfigureAwait(false);
+            var options = ParseOptions(directory.FullName);
+            using var output = new StringWriter();
+            using var execution = await SwitchedExecution
+                .PrepareAsync(compilation, mutations, options, options.Timeout, output, new PhaseTimings())
+                .ConfigureAwait(false);
+
+            var differences = await CompareAsync(compilation, mutations, options, execution).ConfigureAwait(false);
+            var unreached = new List<string>();
+
+            foreach (var (mutation, tree) in mutations)
+            {
+                var result = await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false);
+
+                if (result.Unreached)
+                {
+                    unreached.Add(mutation.Original.ToString());
+                }
+            }
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(differences).IsEmpty();
+                // Only Unused is never executed; the static initializer is.
+                _ = await Assert.That(unreached).IsEquivalentTo(["a - 1", "a - 1", "a - 1", "a - 1", "1"]);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task<List<string>> CompareAsync(
         CSharpCompilation compilation,
         ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,

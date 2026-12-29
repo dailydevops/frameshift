@@ -26,6 +26,7 @@ for real, against every generated mutant.
   analyzer, so a mutant produced here is the same mutant that analyzer would have reported as a
   gap.
 - A provably equivalent mutant is not executed, see [Equivalent mutants](#equivalent-mutants).
+- A mutant no test executes is not executed either, see [Mutants no test executes](#mutants-no-test-executes).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -220,6 +221,25 @@ reasons describe mutants which are not worth a diagnostic although a test can st
 executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the
 score like any other survivor. The one difference to executing it: a slow or flaky test suite can no longer
 turn it into `Timed out` or `Killed`.
+
+### Mutants no test executes
+
+Before the first mutant, the test host runs once against the switched assembly without an active mutant. That run
+records which mutants it reaches. A switched mutant it never reaches cannot be killed, so it is reported as
+`Survived` without a test host run, and the progress line says so:
+
+```text
+[4/17] Calculator.cs:12 '- => +' -> Survived (not executed by any test)
+```
+
+It counts into the score like any other survivor. Every process of that run, child processes included, writes
+each mutant it reaches at once into a temporary directory, so a process that is killed loses nothing. Every
+mutant is executed when that run records nothing or a record cannot be read completely. Mutants built on their
+own are always executed.
+
+This assumes a test suite that executes the same code in every run. A mutant that only some runs reach, for
+example through random input or timing, is reported as `Survived` if the recording run did not reach it. A child
+process that cannot see the temporary directory, for example in a container, is not recorded.
 
 ### Timings
 
