@@ -17,8 +17,10 @@ for real, against every generated mutant.
 - Real execution, not static reachability - every mutant is compiled and the already-built test
   project's own test host is run against it as a real subprocess of its own, so the verdict is "did a test
   actually fail", not an approximation.
-- Test-framework agnostic - the test host is run exactly as its own runner would, and only its
-  process exit code is read, so any framework the test project already uses works unmodified.
+- Test-framework agnostic - the test host is run as its own runner would and judged by its process exit code,
+  so any framework the test project already uses works unmodified.
+- On Microsoft.Testing.Platform, a mutant runs only the tests that reach it, see
+  [Tests per mutant](#tests-per-mutant).
 - No project re-evaluation - only the production source files given on the command line are
   recompiled, referencing whatever already sits in the test project's build output, so a full run
   needs no MSBuild or SDK resolution step of its own.
@@ -150,6 +152,8 @@ The run without an active mutant gets the whole `--timeout-seconds`, like the ba
 The assembly with all mutants is built with the same optimization level as every other build and first run without an active mutant. If it does
 not compile or the test host does not pass with it, a warning is printed and every mutant is built on its own.
 
+Without [a selection of tests](#tests-per-mutant), each mutant runs the whole test suite.
+
 Each mutant still runs in a new test host process, so no static state is carried over. The copy of the test
 output is reused, though: each worker keeps one for all the mutants it switches. **A test that leaves files
 behind in its output directory, or changes files there, can influence later mutants** and cause false
@@ -158,6 +162,43 @@ directory.
 
 A test that starts another process with an environment of its own has to pass `FRAMESHIFT_ACTIVE_MUTANT` on,
 otherwise the production code in that process runs unmutated.
+
+### Tests per mutant
+
+When the test output contains `Microsoft.Testing.Platform.dll`, `frameshift` finds out which tests reach each
+switched mutant and runs only those. This is on by default and cannot be turned off.
+
+1. One test host in server mode (`--server`) lists the tests.
+2. Every test then runs once without an active mutant, on its own in a new test host process, so that static
+   initializers and lazy caches are recorded for every test that triggers them. This happens once per run and
+   costs one test host start per test, shared between the workers.
+3. A mutant runs the tests reaching it one at a time, fastest first, in one host, and stops at the first
+   failure.
+
+```text
+7 test(s) recorded one at a time; 29 switched mutant(s) run only the tests that reach them, 16 run the full suite.
+```
+
+A mutant runs the full suite, as described above, when it is reached
+
+- in a static initializer,
+- without the test method on the stack: in a fixture, a set up or tear down method, a test class
+  constructor, a data source, on a thread or task of its own, in a child process, or after an `await` in a
+  method other than the test method,
+- by no test on its own although the full suite reaches it,
+
+and when it is built on its own. It also runs the full suite when its selected run gives no result, for example
+because the host is lost or a test is missing. The timeout of a selected run is derived like the
+[timeout per mutant](#timeout-per-mutant), from the time the recording runs of its tests took, host starts
+included, and is never longer.
+
+No test is selected, and the output says why, when the test project does not use Microsoft.Testing.Platform,
+when a test does not pass on its own in server mode, when the record is incomplete, or when `--test-arg`
+passes anything but `--fail-fast`, `-stopOnFail`, `--stop-on-fail <value>` or
+`--maximum-failed-tests <value>`: server mode may ignore test filters.
+
+**This assumes tests that do not depend on each other.** A test that only fails because of state another test
+left behind, without executing the mutant itself, is not selected, and the mutant is reported as `Survived`.
 
 ### Parallel execution
 
@@ -182,7 +223,8 @@ derived one.
 ### Test host arguments
 
 Each `--test-arg` value is appended unchanged to `dotnet exec <test.dll>`, in the given order, for the
-baseline, the run without an active mutant and every mutant. One failing test is enough to kill a mutant, so stopping at the first
+baseline, the run without an active mutant and every mutant. Some arguments turn
+off the [selection of tests](#tests-per-mutant). One failing test is enough to kill a mutant, so stopping at the first
 failure saves time. `frameshift` does not detect the framework and passes no flag by itself.
 
 | Framework (checked version)             | Arguments                                                   |
@@ -269,7 +311,7 @@ expression is evaluated.
 Every completed run ends its progress output with the baseline duration, the total duration, the mutants
 executed per second and the time spent compiling mutants, preparing the copies of the test output
 (including their removal) and running the test host. The mutants per second include building and checking
-the assembly with all mutants. The three phase times are accumulated over all
+the assembly with all mutants, and recording the [tests per mutant](#tests-per-mutant). The three phase times are accumulated over all
 mutants, without the baseline, so they can exceed the wall-clock time once runs overlap. Timings are not
 part of the reports.
 

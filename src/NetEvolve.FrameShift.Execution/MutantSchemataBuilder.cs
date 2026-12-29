@@ -19,6 +19,24 @@ internal static class MutantSchemataBuilder
     /// </summary>
     public const string EnvironmentVariableName = "FRAMESHIFT_ACTIVE_MUTANT";
 
+    /// <summary>
+    /// The environment variable that replaces the record directory compiled into the assembly.
+    /// </summary>
+    public const string RecordDirectoryVariableName = "FRAMESHIFT_RECORD_DIRECTORY";
+
+    /// <summary>
+    /// The environment variable naming the type of the only test of a recording run, see
+    /// <see cref="TestMethodVariableName" />.
+    /// </summary>
+    public const string TestTypeVariableName = "FRAMESHIFT_TEST_TYPE";
+
+    /// <summary>
+    /// The environment variable naming the method of the only test of a recording run. While it is set, a mutant
+    /// reached in a type initializer or without that method on the stack is also recorded as reached outside
+    /// the test.
+    /// </summary>
+    public const string TestMethodVariableName = "FRAMESHIFT_TEST_METHOD";
+
     private const string IdsAnnotation = "FrameShiftSchemataIds";
     private const string SwitchClass = "global::NetEvolve.FrameShift.Schemata.Switch";
     private const string SwitchCall = $"{SwitchClass}.IsActive";
@@ -31,14 +49,22 @@ internal static class MutantSchemataBuilder
             internal static class Switch
             {
                 private static readonly int Active = Read();
-                private static readonly string Record = FindRecord(__RECORD_DIRECTORY__);
+                private static readonly string Record = FindRecord(
+                    global::System.Environment.GetEnvironmentVariable("{{RecordDirectoryVariableName}}")
+                    ?? __RECORD_DIRECTORY__);
+                private static readonly string TestType =
+                    global::System.Environment.GetEnvironmentVariable("{{TestTypeVariableName}}");
+                private static readonly string TestMethod =
+                    global::System.Environment.GetEnvironmentVariable("{{TestMethodVariableName}}");
+                private static readonly global::System.Collections.Generic.HashSet<long> Checked =
+                    new global::System.Collections.Generic.HashSet<long>();
                 private static readonly global::System.Collections.Generic.HashSet<int> Recorded =
                     new global::System.Collections.Generic.HashSet<int>();
                 private static readonly string RecordFile = Record == null
                     ? null
                     : global::System.IO.Path.Combine(
                         Record,
-                        global::System.Environment.ProcessId + "-" + global::System.Guid.NewGuid().ToString("N") + ".ids");
+                        global::System.Environment.ProcessId + "-" + global::System.Guid.NewGuid().ToString("N"));
 
                 internal static bool Recording
                 {
@@ -77,25 +103,75 @@ internal static class MutantSchemataBuilder
                 {
                     lock (Recorded)
                     {
-                        if (Recorded.Contains(id))
+                        if (!Recorded.Contains(id))
                         {
-                            return;
+                            Append(".ids", id);
+                            Recorded.Add(id);
                         }
 
-                        try
-                        {
-                            global::System.IO.File.AppendAllText(
-                                RecordFile,
-                                id.ToString(global::System.Globalization.CultureInfo.InvariantCulture) + "\n");
-                        }
-                        catch (global::System.Exception)
-                        {
-                            global::System.IO.File.Delete(
-                                global::System.IO.Path.Combine(Record, "__SENTINEL__"));
-                        }
+                        // Once per thread: a stack walk on every hit would be too slow.
+                        long key = ((long)global::System.Environment.CurrentManagedThreadId << 32) | (uint)id;
 
-                        Recorded.Add(id);
+                        if (TestMethod != null && Checked.Add(key) && !InTest())
+                        {
+                            Append(".outside", id);
+                        }
                     }
+                }
+
+                private static void Append(string extension, int id)
+                {
+                    try
+                    {
+                        global::System.IO.File.AppendAllText(
+                            RecordFile + extension,
+                            id.ToString(global::System.Globalization.CultureInfo.InvariantCulture) + "\n");
+                    }
+                    catch (global::System.Exception)
+                    {
+                        global::System.IO.File.Delete(global::System.IO.Path.Combine(Record, "__SENTINEL__"));
+                    }
+                }
+
+                // False whenever it cannot be told, so that the mutant runs the whole suite.
+                private static bool InTest()
+                {
+                    var found = false;
+
+                    foreach (var frame in new global::System.Diagnostics.StackTrace(false).GetFrames())
+                    {
+                        var method = frame.GetMethod();
+
+                        if (method == null || method.DeclaringType == null)
+                        {
+                            continue;
+                        }
+
+                        if (method.Name == ".cctor")
+                        {
+                            return false;
+                        }
+
+                        var type = method.DeclaringType;
+
+                        // An async test continues in the MoveNext of a type nested in the test class.
+                        if (method.Name == "MoveNext"
+                            && type.Name.StartsWith("<" + TestMethod + ">", global::System.StringComparison.Ordinal))
+                        {
+                            found = found || IsTestType(type.DeclaringType);
+                        }
+                        else if (method.Name == TestMethod)
+                        {
+                            found = found || IsTestType(type);
+                        }
+                    }
+
+                    return found;
+                }
+
+                private static bool IsTestType(global::System.Type type)
+                {
+                    return type != null && type.FullName != null && type.FullName.Replace('+', '.') == TestType;
                 }
 
                 private static int Read()

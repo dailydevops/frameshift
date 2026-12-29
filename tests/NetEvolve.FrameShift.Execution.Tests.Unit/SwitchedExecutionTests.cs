@@ -24,6 +24,10 @@ public partial class SwitchedExecutionTests
         "return Fixture.Probe.Run() == System.IO.File.ReadAllText("
         + "System.IO.Path.Combine(System.AppContext.BaseDirectory, \"expected.txt\")) ? 0 : 1;";
 
+    private const string NoSelection =
+        "Tests are not selected per mutant: the test project does not use Microsoft.Testing.Platform. "
+        + "Every switched mutant runs the full suite.";
+
     [Test]
     public async Task ExecuteAsync_EveryMutantOfTheSchemataFixture_HasTheVerdictOfItsOwnBuild()
     {
@@ -43,7 +47,8 @@ public partial class SwitchedExecutionTests
 
             using (Assert.Multiple())
             {
-                _ = await Assert.That(output.ToString()).IsEmpty();
+                // No warning; a console test host only says that no tests are selected.
+                _ = await Assert.That(output.ToString().TrimEnd()).IsEqualTo(NoSelection);
                 _ = await Assert.That(execution.Switched).IsGreaterThan(mutations.Length / 2);
                 _ = await Assert.That(differences).IsEmpty();
             }

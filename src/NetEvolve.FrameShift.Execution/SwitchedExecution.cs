@@ -16,6 +16,7 @@ using NetEvolve.FrameShift.Mutations;
 /// value never differed from the original's in it.
 /// </summary>
 /// <remarks>
+/// A switched mutant runs only the tests reaching it when <see cref="TestSelection" /> knows them.
 /// The workspaces holding the schemata assembly are reused, at most one per concurrent caller. Disposing
 /// removes them, so it must not happen while a mutant is still executing.
 /// </remarks>
@@ -38,6 +39,7 @@ internal sealed class SwitchedExecution : IDisposable
     private readonly HashSet<Mutation> _unchanged = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentBag<MutantSwapWorkspace> _idle = [];
     private byte[]? _assemblyBytes;
+    private TestSelection? _selection;
     private int _total;
 
     private SwitchedExecution(
@@ -91,36 +93,57 @@ internal sealed class SwitchedExecution : IDisposable
     )
     {
         var equivalent = FindEquivalent(compilation, mutations, cancellationToken);
+        var execution = new SwitchedExecution(compilation, options, mutantTimeout, timings, equivalent)
+        {
+            _total = mutations.Length,
+        };
+
+        try
+        {
+            await execution.SwitchAsync(compilation, mutations, output, cancellationToken).ConfigureAwait(false);
+
+            return execution;
+        }
+        catch
+        {
+            execution.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Builds and checks the schemata assembly and, when it passes, takes over its mutants and their tests.
+    /// </summary>
+    private async Task SwitchAsync(
+        CSharpCompilation compilation,
+        ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
+        TextWriter output,
+        CancellationToken cancellationToken
+    )
+    {
         using var recording = ExecutionRecording.Create();
         var emitStart = Stopwatch.GetTimestamp();
         var schemata = MutantSchemataBuilder.Build(compilation, mutations, recording.DirectoryPath, cancellationToken);
-        timings.AddEmit(Stopwatch.GetElapsedTime(emitStart));
+        _timings.AddEmit(Stopwatch.GetElapsedTime(emitStart));
 
         var failure = schemata.AssemblyBytes is null ? "the switched assembly does not compile" : null;
         HashSet<int>? reached = null;
 
-        if (failure is null && schemata.Included.Any(mutant => !equivalent.ContainsKey(mutant.Mutation)))
+        if (failure is null && schemata.Included.Any(mutant => !_equivalent.ContainsKey(mutant.Mutation)))
         {
-            failure = await CheckAsync(schemata.AssemblyBytes!, options, cancellationToken).ConfigureAwait(false);
+            failure = await CheckAsync(schemata.AssemblyBytes!, _options, cancellationToken).ConfigureAwait(false);
             reached = recording.Read();
         }
 
         if (failure is not null)
         {
             await output.WriteLineAsync($"Warning: {failure}; every mutant is built on its own.").ConfigureAwait(false);
+
+            return;
         }
 
-        var execution = new SwitchedExecution(compilation, options, mutantTimeout, timings, equivalent)
-        {
-            _total = mutations.Length,
-        };
-
-        if (failure is null)
-        {
-            execution.Include(schemata, reached);
-        }
-
-        return execution;
+        Include(schemata, reached);
+        await SelectTestsAsync(recording, reached, output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -162,14 +185,49 @@ internal sealed class SwitchedExecution : IDisposable
                 .ConfigureAwait(false);
         }
 
+        return await ExecuteSwitchedAsync(mutation, id, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs a switched mutant: against the tests that reach it when those are known and give a result, against
+    /// the whole suite otherwise.
+    /// </summary>
+    private async Task<MutantExecutionResult> ExecuteSwitchedAsync(
+        Mutation mutation,
+        int id,
+        CancellationToken cancellationToken
+    )
+    {
         var workspace = Rent();
         var hostStart = Stopwatch.GetTimestamp();
 
         try
         {
+            var testAssemblyPath = Path.Combine(workspace.Directory, _options.TestAssemblyFileName);
+
+            if (_selection?.Find(id) is { } selected)
+            {
+                var result = await SelectedTestRun
+                    .ExecuteAsync(
+                        mutation,
+                        id,
+                        selected,
+                        testAssemblyPath,
+                        _options.TestArguments,
+                        MutationExecutionCli.DeriveMutantTimeout(_mutantTimeout, selected.Duration),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+
+                if (result is not null)
+                {
+                    return result;
+                }
+            }
+
             var runResult = await ProcessTestHostRunner
                 .RunAsync(
-                    Path.Combine(workspace.Directory, _options.TestAssemblyFileName),
+                    testAssemblyPath,
                     _mutantTimeout,
                     _options.TestArguments,
                     activeMutant: id,
@@ -272,6 +330,28 @@ internal sealed class SwitchedExecution : IDisposable
                 _ids.Add(mutant.Mutation, mutant.Id);
             }
         }
+    }
+
+    /// <summary>
+    /// Records which tests reach each switched mutant and says how many of them run only those.
+    /// </summary>
+    private async Task SelectTestsAsync(
+        ExecutionRecording recording,
+        HashSet<int>? reached,
+        TextWriter output,
+        CancellationToken cancellationToken
+    )
+    {
+        if (_ids.Count == 0)
+        {
+            return;
+        }
+
+        var (selection, message) = await TestSelection
+            .RecordAsync(_options, _assemblyBytes!, recording, reached, [.. _ids.Values], cancellationToken)
+            .ConfigureAwait(false);
+        _selection = selection;
+        await output.WriteLineAsync(message).ConfigureAwait(false);
     }
 
     private MutantSwapWorkspace Rent()

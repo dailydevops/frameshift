@@ -17,9 +17,15 @@ internal sealed class ExecutionRecording : IDisposable
     public const string SentinelFileName = "intact";
 
     /// <summary>
-    /// The pattern of the files the processes write.
+    /// The pattern of the files holding the mutants the processes reached.
     /// </summary>
     public const string FilePattern = "*.ids";
+
+    /// <summary>
+    /// The pattern of the files holding the mutants a recording run of one test reached outside of it, see
+    /// <see cref="MutantSchemataBuilder.TestMethodVariableName" />.
+    /// </summary>
+    public const string OutsideFilePattern = "*.outside";
 
     private ExecutionRecording(string directory) => DirectoryPath = directory;
 
@@ -43,17 +49,23 @@ internal sealed class ExecutionRecording : IDisposable
     /// Returns the ids of the mutants any process reached, or <see langword="null" /> when the record is missing
     /// or incomplete, so that nothing may be concluded from it.
     /// </summary>
-    public HashSet<int>? Read()
+    public HashSet<int>? Read() =>
+        Directory.GetFiles(DirectoryPath, FilePattern).Length == 0 ? null : Read(FilePattern);
+
+    /// <summary>
+    /// Returns the ids in the files matching <paramref name="pattern" />, which may be none, or
+    /// <see langword="null" /> when the record is incomplete.
+    /// </summary>
+    public HashSet<int>? Read(string pattern)
     {
         if (!File.Exists(Path.Combine(DirectoryPath, SentinelFileName)))
         {
             return null;
         }
 
-        var files = Directory.GetFiles(DirectoryPath, FilePattern);
         var ids = new HashSet<int>();
 
-        foreach (var file in files)
+        foreach (var file in Directory.GetFiles(DirectoryPath, pattern))
         {
             var text = File.ReadAllText(file);
 
@@ -74,7 +86,18 @@ internal sealed class ExecutionRecording : IDisposable
             }
         }
 
-        return files.Length == 0 ? null : ids;
+        return ids;
+    }
+
+    /// <summary>
+    /// Removes everything recorded so far.
+    /// </summary>
+    public void Clear()
+    {
+        foreach (var file in Directory.GetFiles(DirectoryPath, FilePattern))
+        {
+            File.Delete(file);
+        }
     }
 
     /// <inheritdoc />

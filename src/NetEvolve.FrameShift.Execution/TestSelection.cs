@@ -1,0 +1,293 @@
+namespace NetEvolve.FrameShift.Execution;
+
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Globalization;
+
+/// <summary>
+/// Which tests reach each switched mutant. Every test is run on its own, in a test host process of its own, so
+/// that type initializers and lazy caches are recorded for every test that triggers them.
+/// </summary>
+/// <remarks>
+/// Assumes tests that do not depend on each other. A mutant reached outside a test, for example in a type
+/// initializer or a fixture, gets no selection and therefore runs the whole suite, as does every mutant the
+/// recording cannot account for.
+/// </remarks>
+internal sealed class TestSelection
+{
+    private const string PlatformAssemblyFileName = "Microsoft.Testing.Platform.dll";
+
+    private readonly Dictionary<int, SelectedTests> _tests;
+
+    private TestSelection(Dictionary<int, SelectedTests> tests) => _tests = tests;
+
+    /// <summary>
+    /// Returns the tests reaching a mutant, or <see langword="null" /> when it has to run the whole suite.
+    /// </summary>
+    public SelectedTests? Find(int id) => _tests.GetValueOrDefault(id);
+
+    /// <summary>
+    /// Records the reaching tests of <paramref name="ids" />.
+    /// </summary>
+    /// <param name="options">The parsed command-line options.</param>
+    /// <param name="assemblyBytes">The schemata assembly.</param>
+    /// <param name="recording">The recording whose directory is compiled into that assembly.</param>
+    /// <param name="reached">The mutants the run of the whole suite reached, when known.</param>
+    /// <param name="ids">The mutants to select tests for.</param>
+    /// <param name="cancellationToken">A token observed while the test hosts run.</param>
+    /// <returns>The selection, when there is one, and what to tell the user either way.</returns>
+    public static async Task<(TestSelection? Selection, string Message)> RecordAsync(
+        ExecutionCliOptions options,
+        byte[] assemblyBytes,
+        ExecutionRecording recording,
+        HashSet<int>? reached,
+        int[] ids,
+        CancellationToken cancellationToken
+    )
+    {
+        if (FindObstacle(options) is { } obstacle)
+        {
+            return Unavailable(obstacle);
+        }
+
+        // From here on, only a process that lost its environment writes into the compiled-in directory.
+        recording.Clear();
+        var workspaces = new ConcurrentBag<MutantSwapWorkspace>();
+
+        try
+        {
+            var context = new RecordingContext(options, assemblyBytes, workspaces);
+            var tests = await context.ListAsync(cancellationToken).ConfigureAwait(false);
+            var runs = await RunEachAsync(context, tests, options.Workers, cancellationToken).ConfigureAwait(false);
+            var lost = recording.Read(ExecutionRecording.FilePattern);
+
+            if (reached is null || lost is null)
+            {
+                return Unavailable("the record of the reached mutants is incomplete");
+            }
+
+            // Reached by the suite or by a process that cannot be attributed to a test: run everything.
+            var full = new HashSet<int>(lost);
+            full.UnionWith(runs.SelectMany(run => run.Outside));
+            var selection = Select(ids.Where(id => !full.Contains(id)), runs);
+
+            return (
+                selection,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{tests.Count} test(s) recorded one at a time; {selection._tests.Count} switched mutant(s) run "
+                        + $"only the tests that reach them, {ids.Length - selection._tests.Count} run the full suite."
+                )
+            );
+        }
+        catch (IOException exception)
+        {
+            return Unavailable(exception.Message.TrimEnd('.'));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Unavailable("a test host in server mode timed out");
+        }
+        finally
+        {
+            foreach (var workspace in workspaces)
+            {
+                workspace.Dispose();
+            }
+        }
+    }
+
+    private static (TestSelection?, string) Unavailable(string reason) =>
+        (null, $"Tests are not selected per mutant: {reason}. Every switched mutant runs the full suite.");
+
+    private static string? FindObstacle(ExecutionCliOptions options)
+    {
+        if (!File.Exists(Path.Combine(options.TestOutputDirectory, PlatformAssemblyFileName)))
+        {
+            return "the test project does not use Microsoft.Testing.Platform";
+        }
+
+        // Server mode may ignore filters, so only arguments that merely stop a run early are accepted.
+        var arguments = options.TestArguments.IsDefault ? [] : options.TestArguments;
+
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var hasValue = arguments[index] is "--stop-on-fail" or "--maximum-failed-tests";
+
+            if (!hasValue && arguments[index] is not ("--fail-fast" or "-stopOnFail"))
+            {
+                return $"the test argument '{arguments[index]}' might change which tests run";
+            }
+
+            index += hasValue ? 1 : 0;
+        }
+
+        return null;
+    }
+
+    private static async Task<IReadOnlyList<TestRecord>> RunEachAsync(
+        RecordingContext context,
+        IReadOnlyList<TestIdentity> tests,
+        int workers,
+        CancellationToken cancellationToken
+    )
+    {
+        var runs = new TestRecord[tests.Count];
+        await Parallel
+            .ForEachAsync(
+                Enumerable.Range(0, tests.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = cancellationToken },
+                async (index, token) => runs[index] = await context.RunAsync(tests[index], token).ConfigureAwait(false)
+            )
+            .ConfigureAwait(false);
+
+        return runs;
+    }
+
+    private static TestSelection Select(IEnumerable<int> ids, IReadOnlyList<TestRecord> runs)
+    {
+        var selected = new Dictionary<int, SelectedTests>();
+
+        foreach (var id in ids)
+        {
+            var reaching = runs.Where(run => run.Reached.Contains(id)).OrderBy(run => run.Duration).ToList();
+
+            if (reaching.Count > 0)
+            {
+                selected.Add(
+                    id,
+                    new SelectedTests(
+                        [.. reaching.Select(run => run.Test)],
+                        TimeSpan.FromTicks(reaching.Sum(run => run.Elapsed.Ticks))
+                    )
+                );
+            }
+        }
+
+        return new TestSelection(selected);
+    }
+
+    private sealed record TestRecord(
+        TestIdentity Test,
+        TimeSpan Duration,
+        HashSet<int> Reached,
+        HashSet<int> Outside,
+        TimeSpan Elapsed
+    );
+
+    private sealed class RecordingContext(
+        ExecutionCliOptions options,
+        byte[] assemblyBytes,
+        ConcurrentBag<MutantSwapWorkspace> workspaces
+    )
+    {
+        /// <summary>
+        /// Returns every test of the suite. Throws <see cref="IOException" /> when a host in server mode names
+        /// none.
+        /// </summary>
+        public async Task<IReadOnlyList<TestIdentity>> ListAsync(CancellationToken cancellationToken)
+        {
+            // Nothing is recorded into a directory of its own: what discovery reaches stays unattributed.
+            var tests = await RunHostAsync(
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        [MutantSchemataBuilder.EnvironmentVariableName] = "0",
+                    },
+                    async (session, token) =>
+                        (await session.DiscoverTestsAsync(token).ConfigureAwait(false))
+                            .Select(group => group.Key)
+                            .ToList(),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            return tests.Count > 0 ? tests : throw new IOException("the test host lists no test in server mode");
+        }
+
+        /// <summary>
+        /// Runs one test without an active mutant in a new host and returns what it reached. Throws
+        /// <see cref="IOException" /> unless it passes and is recorded completely.
+        /// </summary>
+        public async Task<TestRecord> RunAsync(TestIdentity test, CancellationToken cancellationToken)
+        {
+            using var recording = ExecutionRecording.Create();
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [MutantSchemataBuilder.EnvironmentVariableName] = "0",
+                [MutantSchemataBuilder.RecordDirectoryVariableName] = recording.DirectoryPath,
+                [MutantSchemataBuilder.TestTypeVariableName] = test.Type,
+                // A host may name the parameters along with the method; a stack frame does not.
+                [MutantSchemataBuilder.TestMethodVariableName] = test.Method.Split('(', '`', '<')[0],
+            };
+            var start = Stopwatch.GetTimestamp();
+            var duration = await RunHostAsync(
+                    environment,
+                    async (session, token) =>
+                    {
+                        var tests = await session.DiscoverTestsAsync(token).ConfigureAwait(false);
+                        var results = await session.RunTestsAsync(tests[test], token).ConfigureAwait(false);
+
+                        return results is { } passed && !passed.Any(result => result.Failed)
+                            ? TimeSpan.FromTicks(passed.Sum(result => result.Duration.Ticks))
+                            : throw new IOException(
+                                $"the test '{test.DisplayName}' does not pass on its own in server mode"
+                            );
+                    },
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            var reached = recording.Read(ExecutionRecording.FilePattern);
+            var outside = recording.Read(ExecutionRecording.OutsideFilePattern);
+
+            return reached is null || outside is null
+                ? throw new IOException("the record of the reached mutants is incomplete")
+                : new TestRecord(test, duration, reached, outside, elapsed);
+        }
+
+        /// <summary>
+        /// Starts a host in a workspace of the recording, lets <paramref name="use" /> talk to it and requires
+        /// it to exit with code <c>0</c>.
+        /// </summary>
+        private async Task<T> RunHostAsync<T>(
+            Dictionary<string, string> environment,
+            Func<TestServerSession, CancellationToken, Task<T>> use,
+            CancellationToken cancellationToken
+        )
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(options.Timeout);
+
+            if (!workspaces.TryTake(out var workspace))
+            {
+                workspace = MutantSwapWorkspace.Prepare(
+                    options.TestOutputDirectory,
+                    options.ProductionAssemblyFileName,
+                    assemblyBytes
+                );
+            }
+
+            try
+            {
+                using var session = await TestServerSession
+                    .StartAsync(
+                        Path.Combine(workspace.Directory, options.TestAssemblyFileName),
+                        options.TestArguments,
+                        environment,
+                        timeout.Token
+                    )
+                    .ConfigureAwait(false);
+                var result = await use(session, timeout.Token).ConfigureAwait(false);
+
+                return await session.ExitAsync(timeout.Token).ConfigureAwait(false)
+                    ? result
+                    : throw new IOException("a test host in server mode did not exit with code 0");
+            }
+            finally
+            {
+                workspaces.Add(workspace);
+            }
+        }
+    }
+}
