@@ -27,6 +27,7 @@ for real, against every generated mutant.
   gap.
 - A provably equivalent mutant is not executed, see [Equivalent mutants](#equivalent-mutants).
 - A mutant no test executes is not executed either, see [Mutants no test executes](#mutants-no-test-executes).
+- Neither is a mutant whose value never differs, see [Mutants that never change a value](#mutants-that-never-change-a-value).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -240,6 +241,28 @@ own are always executed.
 This assumes a test suite that executes the same code in every run. A mutant that only some runs reach, for
 example through random input or timing, is reported as `Survived` if the recording run did not reach it. A child
 process that cannot see the temporary directory, for example in a container, is not recorded.
+
+### Mutants that never change a value
+
+If no test calls it with `a == b`, `a < b` and `a <= b` always give the same result, so no test can tell them
+apart. The run without an active mutant therefore also evaluates the value of such a mutant next to the
+original's. A switched mutant it reaches, but whose value never differs, is reported as `Survived` without a test
+host run of its own:
+
+```text
+[1/4] Calculator.cs:12 '< => <=' -> Survived (never changed a value)
+```
+
+It counts into the score like any other survivor. Only mutants of expressions whose second evaluation cannot be
+observed are compared: built from literals, locals, value parameters, built-in operators, numeric conversions and
+`?:`, all of type `bool`, `char`, an integer type, `float` or `double`. Calls, members such as properties, fields
+and constants, assignments, `await`, `ref`, `in` and `out` variables, checked operations and integral division
+(by `/` or `%`), which can throw, are not eligible, neither in the original nor in the mutant. Every other mutant
+is executed. `float` and `double` values are compared bit by bit.
+
+The limitations of [Mutants no test executes](#mutants-no-test-executes) apply here too: the test suite has to
+pass the same values in every run, and a local or parameter must not be changed by another thread while the
+expression is evaluated.
 
 ### Timings
 

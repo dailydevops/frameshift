@@ -67,4 +67,10 @@ internal sealed class MutantExecutionResult
     /// no test reaches it.
     /// </summary>
     public bool Unreached { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the mutant was reported as survived without a test host run of its own
+    /// because its value never differed from the original's.
+    /// </summary>
+    public bool Unchanged { get; init; }
 }

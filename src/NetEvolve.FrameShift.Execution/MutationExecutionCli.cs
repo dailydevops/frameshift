@@ -307,6 +307,7 @@ internal static class MutationExecutionCli
     {
         var notExecuted =
             result.Unreached ? " (not executed by any test)"
+            : result.Unchanged ? " (never changed a value)"
             : result.EquivalenceReason is { } reason ? $" (not executed: {reason})"
             : null;
         var block =

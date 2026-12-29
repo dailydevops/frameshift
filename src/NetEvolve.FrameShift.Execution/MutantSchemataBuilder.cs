@@ -20,7 +20,8 @@ internal static class MutantSchemataBuilder
     public const string EnvironmentVariableName = "FRAMESHIFT_ACTIVE_MUTANT";
 
     private const string IdsAnnotation = "FrameShiftSchemataIds";
-    private const string SwitchCall = "global::NetEvolve.FrameShift.Schemata.Switch.IsActive";
+    private const string SwitchClass = "global::NetEvolve.FrameShift.Schemata.Switch";
+    private const string SwitchCall = $"{SwitchClass}.IsActive";
 
     // __RECORD_DIRECTORY__ is the record directory as a literal, or null. It is compiled in rather than passed by
     // a variable, so that a child process with a cleared environment records as well.
@@ -38,6 +39,23 @@ internal static class MutantSchemataBuilder
                     : global::System.IO.Path.Combine(
                         Record,
                         global::System.Environment.ProcessId + "-" + global::System.Guid.NewGuid().ToString("N") + ".ids");
+
+                internal static bool Recording
+                {
+                    get { return Record != null; }
+                }
+
+                // A negative record says that the value of the mutant differed. Written first, so that a process
+                // killed in between leaves no mutant behind as reached but unchanged.
+                internal static bool IsActive(int id, bool differs)
+                {
+                    if (differs)
+                    {
+                        Write(-id);
+                    }
+
+                    return IsActive(id);
+                }
 
                 internal static bool IsActive(int id)
                 {
@@ -66,7 +84,9 @@ internal static class MutantSchemataBuilder
 
                         try
                         {
-                            global::System.IO.File.AppendAllText(RecordFile, id + "\n");
+                            global::System.IO.File.AppendAllText(
+                                RecordFile,
+                                id.ToString(global::System.Globalization.CultureInfo.InvariantCulture) + "\n");
                         }
                         catch (global::System.Exception)
                         {
@@ -283,7 +303,7 @@ internal static class MutantSchemataBuilder
             var mutant = Cast(type, (ExpressionSyntax)candidate.Replacement.WithoutTrivia());
 
             result = SyntaxFactory.ConditionalExpression(
-                IsActive(candidate.Mutant.Id),
+                candidate.Mutant.ObservesValue ? Observe(candidate, type) : IsActive(candidate.Mutant.Id),
                 mutant.WithAdditionalAnnotations(Ids([candidate.Mutant.Id])),
                 result
             );
@@ -291,6 +311,60 @@ internal static class MutantSchemataBuilder
 
         return SyntaxFactory.ParenthesizedExpression(result);
     }
+
+    /// <summary>
+    /// The switch of a mutant whose value the recording run also compares with the original's. Both are taken
+    /// from the unmutated tree, so that no nested switch is evaluated a second time.
+    /// </summary>
+    private static InvocationExpressionSyntax Observe(SchemataCandidate candidate, TypeSyntax type)
+    {
+        var original = (ExpressionSyntax)candidate.Target;
+        // The copy must not add any line, as in SchemataEligibility.
+        original = original.ReplaceTrivia(original.DescendantTrivia(), (_, _) => SyntaxFactory.Space);
+
+        var differs = SyntaxFactory.BinaryExpression(
+            SyntaxKind.LogicalAndExpression,
+            SyntaxFactory.ParseExpression($"{SwitchClass}.Recording"),
+            SyntaxFactory.ParenthesizedExpression(
+                SyntaxFactory.BinaryExpression(
+                    SyntaxKind.NotEqualsExpression,
+                    Bits(candidate.TypeName!, Cast(type, original.WithoutTrivia())),
+                    Bits(candidate.TypeName!, Cast(type, (ExpressionSyntax)candidate.Replacement.WithoutTrivia()))
+                )
+            )
+        );
+
+        return SyntaxFactory.InvocationExpression(
+            SyntaxFactory.ParseExpression(SwitchCall),
+            SyntaxFactory.ArgumentList(
+                SyntaxFactory.SeparatedList([
+                    SyntaxFactory.Argument(Literal(candidate.Mutant.Id)),
+                    SyntaxFactory.Argument(differs.WithAdditionalAnnotations(Ids([candidate.Mutant.Id]))),
+                ])
+            )
+        );
+    }
+
+    // Floating point values are compared by their bits: -0.0 equals 0.0, and NaN does not equal itself.
+    private static ExpressionSyntax Bits(string typeName, ExpressionSyntax value)
+    {
+        var method = typeName switch
+        {
+            "float" => "global::System.BitConverter.SingleToInt32Bits",
+            "double" => "global::System.BitConverter.DoubleToInt64Bits",
+            _ => null,
+        };
+
+        return method is null
+            ? value
+            : SyntaxFactory.InvocationExpression(
+                SyntaxFactory.ParseExpression(method),
+                SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(value)))
+            );
+    }
+
+    private static LiteralExpressionSyntax Literal(int value) =>
+        SyntaxFactory.LiteralExpression(SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(value));
 
     private static CastExpressionSyntax Cast(TypeSyntax type, ExpressionSyntax expression) =>
         SyntaxFactory.CastExpression(type, SyntaxFactory.ParenthesizedExpression(expression));

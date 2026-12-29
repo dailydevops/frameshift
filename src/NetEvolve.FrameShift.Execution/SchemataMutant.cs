@@ -12,4 +12,10 @@ using NetEvolve.FrameShift.Mutations;
 /// </param>
 /// <param name="Mutation">The mutation.</param>
 /// <param name="Tree">The unmutated syntax tree the mutation belongs to.</param>
-internal sealed record SchemataMutant(int Id, Mutation Mutation, SyntaxTree Tree);
+internal sealed record SchemataMutant(int Id, Mutation Mutation, SyntaxTree Tree)
+{
+    /// <summary>
+    /// Gets a value indicating whether the recording run compares the mutant's value with the original's.
+    /// </summary>
+    public bool ObservesValue { get; init; }
+}

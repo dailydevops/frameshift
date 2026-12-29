@@ -14,7 +14,7 @@ using TUnit.Core;
 /// Compares the verdicts of <see cref="SwitchedExecution" /> with those of a build per mutant, both reached
 /// by real test host processes.
 /// </summary>
-public class SwitchedExecutionTests
+public partial class SwitchedExecutionTests
 {
     private const string ProductionFileName = "Fixture.dll";
     private const string HostFileName = "Host.dll";
