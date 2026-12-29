@@ -438,6 +438,10 @@ Contributions are welcome! Please read the [Contributing Guidelines](https://git
 - **Issues**: Report bugs or request features on [GitHub Issues](https://github.com/dailydevops/frameshift/issues)
 - **Documentation**: Read the full documentation at [https://github.com/dailydevops/frameshift](https://github.com/dailydevops/frameshift)
 
+## Further reading
+
+- [Your Tests Are Lying — Mutation Testing in .NET](https://daily-devops.net/posts/tests-are-lying/): an introduction to mutation testing
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](https://github.com/dailydevops/frameshift/blob/main/LICENSE) file for details.
