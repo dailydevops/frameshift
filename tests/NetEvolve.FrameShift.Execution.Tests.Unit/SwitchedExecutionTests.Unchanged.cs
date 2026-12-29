@@ -65,6 +65,34 @@ public partial class SwitchedExecutionTests
         false
     )]
     [Arguments("public static bool F(in int a, int b) => a < b;", "\"\" + Subject.F(1, 2)", "< => <=", false)]
+    // Conditional expressions, numeric conversions, unary operators and floating point division are eligible.
+    [Arguments(
+        "public static int F(bool x, int a, int b) => (x ? a : 1) + b;",
+        "\"\" + Subject.F(true, 5, 0)",
+        "+ => -",
+        true
+    )]
+    [Arguments("public static long F(int a, long b) => a + b;", "\"\" + Subject.F(5, 0)", "+ => -", true)]
+    [Arguments("public static int F(int a, int b) => -a + b;", "\"\" + Subject.F(5, 0)", "+ => -", true)]
+    [Arguments(
+        "public static double F(double a, double b) => a / b;",
+        "\"\" + System.BitConverter.DoubleToInt64Bits(Subject.F(3, 1))",
+        "/ => *",
+        true
+    )]
+    // Neither a ref local nor a string comparison is.
+    [Arguments(
+        "public static int F(int a, int b) { ref var c = ref a; return c + b; }",
+        "\"\" + Subject.F(5, 0)",
+        "+ => -",
+        false
+    )]
+    [Arguments(
+        "public static bool F(string a, string b) => a == b;",
+        "\"\" + Subject.F(\"a\", \"b\")",
+        "== => !=",
+        false
+    )]
     public async Task ExecuteAsync_Mutant_IsSkippedOnlyWhenItsValueNeverDiffers(
         string members,
         string run,

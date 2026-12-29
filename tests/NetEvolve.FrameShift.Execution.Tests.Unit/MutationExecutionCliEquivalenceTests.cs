@@ -30,9 +30,10 @@ public class MutationExecutionCliEquivalenceTests
         }
         """;
 
-    // Every test host run appends one character to the log, which makes the number of runs observable.
+    // Every test host run creates a file of its own in the log directory, which makes the number of runs
+    // observable. One shared file would not do: Windows refuses a second writer while mutants run in parallel.
     private const string TestHostSource = """
-        System.IO.File.AppendAllText(@"{RunLog}", "x");
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{RunLog}", System.Guid.NewGuid().ToString("N")), "");
 
         var calculator = new Fixture.Calculator();
         var passed = calculator.Zero() == 0
@@ -58,7 +59,7 @@ public class MutationExecutionCliEquivalenceTests
         var (score, lines) = await fixture.RunCliAsync().ConfigureAwait(false);
 
         var skipped = lines.Where(line => line.Contains(SkippedMarker, StringComparison.Ordinal)).ToArray();
-        var runs = (await File.ReadAllTextAsync(fixture.RunLog).ConfigureAwait(false)).Length;
+        var runs = Directory.GetFiles(fixture.RunLog).Length;
 
         using (Assert.Multiple())
         {
@@ -180,7 +181,7 @@ public class MutationExecutionCliEquivalenceTests
 
         private string SourcePath => Path.Combine(_directory.FullName, "Calculator.cs");
 
-        public string RunLog => Path.Combine(_directory.FullName, "runs.log");
+        public string RunLog => Path.Combine(_directory.FullName, "runs");
 
         public static async Task<Fixture> CreateAsync()
         {
@@ -245,6 +246,7 @@ public class MutationExecutionCliEquivalenceTests
 
         private async Task WriteAsync()
         {
+            _ = Directory.CreateDirectory(RunLog);
             await File.WriteAllTextAsync(SourcePath, ProductionSource).ConfigureAwait(false);
 
             var production = Emit(CreateCompilation(CSharpSyntaxTree.ParseText(ProductionSource)));
