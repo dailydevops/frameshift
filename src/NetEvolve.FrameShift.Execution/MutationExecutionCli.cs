@@ -131,33 +131,42 @@ internal static class MutationExecutionCli
             .PrepareAsync(compilation, mutations, options, mutantTimeout, output, timings, cancellationToken)
             .ConfigureAwait(false);
         execution.MutantArguments = mutantArguments;
+        var copied = mutations.Length - execution.Groups.Length;
         await output
             .WriteLineAsync(
-                $"{execution.Switched} mutant(s) run by switching, " + $"{execution.Rebuilt} by a build of their own."
+                $"{execution.Switched} mutant(s) run by switching, "
+                    + $"{execution.Rebuilt} by a build of their own."
+                    + (copied > 0 ? $" {copied} take the verdict of an identical mutant." : null)
             )
             .ConfigureAwait(false);
 
         await Parallel
             .ForEachAsync(
-                Enumerable.Range(0, mutations.Length),
+                execution.Groups,
                 new ParallelOptions { MaxDegreeOfParallelism = options.Workers, CancellationToken = cancellationToken },
-                async (index, token) =>
+                async (group, token) =>
                 {
-                    var (mutation, tree) = mutations[index];
-                    var result = await execution.ExecuteAsync(mutation, tree, token).ConfigureAwait(false);
+                    var (first, firstTree) = mutations[group[0]];
+                    var executed = await execution.ExecuteAsync(first, firstTree, token).ConfigureAwait(false);
 
-                    results[index] = result;
-
-                    await outputLock.WaitAsync(token).ConfigureAwait(false);
-
-                    try
+                    foreach (var index in group)
                     {
-                        await ReportResultAsync(output, index, mutations.Length, mutation, tree, result)
-                            .ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        _ = outputLock.Release();
+                        var (mutation, tree) = mutations[index];
+                        var result = index == group[0] ? executed : executed.CopyTo(mutation);
+
+                        results[index] = result;
+
+                        await outputLock.WaitAsync(token).ConfigureAwait(false);
+
+                        try
+                        {
+                            await ReportResultAsync(output, index, mutations.Length, mutation, tree, result)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            _ = outputLock.Release();
+                        }
                     }
                 }
             )
@@ -320,7 +329,8 @@ internal static class MutationExecutionCli
     )
     {
         var notExecuted =
-            result.Unreached ? " (not executed by any test)"
+            result.DuplicateOf is { } original ? $" (same program as '{original.DisplayName}', not executed again)"
+            : result.Unreached ? " (not executed by any test)"
             : result.Unchanged ? " (never changed a value)"
             : result.EquivalenceReason is { } reason ? $" (not executed: {reason})"
             : null;

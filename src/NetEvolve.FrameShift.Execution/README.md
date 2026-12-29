@@ -29,6 +29,7 @@ for real, against every generated mutant.
 - A mutant no test executes is not executed either, see [Mutants no test executes](#mutants-no-test-executes).
 - Neither is a mutant whose value never differs, see [Mutants that never change a value](#mutants-that-never-change-a-value).
 - A mutant run stops at the first failing test, see [Stopping at the first failure](#stopping-at-the-first-failure).
+- Mutants that are provably the same program are executed once, see [Identical mutants](#identical-mutants).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -278,6 +279,22 @@ is executed. `float` and `double` values are compared bit by bit.
 The limitations of [Mutants no test executes](#mutants-no-test-executes) apply here too: the test suite has to
 pass the same values in every run, and a local or parameter must not be changed by another thread while the
 expression is evaluated.
+
+### Identical mutants
+
+For `c ? a : b`, swapping the branches, negating the condition and, for a condition `!x`, removing the negation
+are the same program. Only one of them is executed. The others are reported with their own location and operator
+and the copied verdict, which counts into the score as usual:
+
+```text
+[2/9] Calculator.cs:5 'c ? a : b => !c ? a : b' -> Killed (same program as 'c ? a : b => c ? b : a', not executed again)
+```
+
+This applies only if `c`, or `x`, is of type `bool`. It does not apply inside expression trees and query
+expressions, to conditionals whose source text a `[CallerArgumentExpression]` parameter can receive, inside
+collection expressions and interpolated string handlers, or to a multi-line conditional containing a call with a
+caller line or argument parameter. All such mutants are executed. Comparison and equality operators are never
+grouped.
 
 ### Timings
 
