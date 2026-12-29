@@ -73,4 +73,22 @@ internal sealed class MutantExecutionResult
     /// because its value never differed from the original's.
     /// </summary>
     public bool Unchanged { get; init; }
+
+    /// <summary>
+    /// Gets the mutation this result was copied from, because it is the same program, or <see langword="null" />
+    /// when the result is the mutant's own.
+    /// </summary>
+    public Mutation? DuplicateOf { get; private init; }
+
+    /// <summary>
+    /// Returns this result for <paramref name="duplicate" />, a mutation that is the same program.
+    /// </summary>
+    public MutantExecutionResult CopyTo(Mutation duplicate) =>
+        new MutantExecutionResult(duplicate, Verdict, Failure, Diagnostics)
+        {
+            EquivalenceReason = EquivalenceReason,
+            Unreached = Unreached,
+            Unchanged = Unchanged,
+            DuplicateOf = Mutation,
+        };
 }
