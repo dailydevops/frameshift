@@ -8,9 +8,10 @@
   --test-dll             The file name of the test assembly inside that directory.
   --source              A production source file to compile and generate mutations from.
                            Repeatable; pass every source file of the production assembly.
-  --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
-                           is then reported as timed out, the unmutated baseline aborts the
-                           run. Defaults to 60.
+  --timeout-seconds    The longest one test host run may take before it is killed. The unmutated
+                           baseline gets all of it and aborts the run beyond it. A mutant gets
+                           10 seconds plus 5 times the baseline duration, never more than this,
+                           and is then reported as timed out. Defaults to 60.
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.

@@ -117,9 +117,10 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --test-dll             The file name of the test assembly inside that directory.
   --source              A production source file to compile and generate mutations from.
                            Repeatable; pass every source file of the production assembly.
-  --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
-                           is then reported as timed out, the unmutated baseline aborts the
-                           run. Defaults to 60.
+  --timeout-seconds    The longest one test host run may take before it is killed. The unmutated
+                           baseline gets all of it and aborts the run beyond it. A mutant gets
+                           10 seconds plus 5 times the baseline duration, never more than this,
+                           and is then reported as timed out. Defaults to 60.
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
@@ -142,8 +143,16 @@ Progress is written as mutants finish.
 
 Test suites that share fixed ports, databases or absolute paths can disturb each other and cause false
 `Killed` verdicts. Use `--workers 1` for them. Parallel test hosts also compete for the processors: a
-test suite that already uses all of them runs slower per mutant and can exceed `--timeout-seconds`, so
-a mutant that would survive is reported as `Timed out`. Raise the timeout or lower `--workers` then.
+test suite that already uses all of them runs slower per mutant and can exceed the timeout per mutant, so
+a mutant that would survive is reported as `Timed out`. Lower `--workers` then.
+
+### Timeout per mutant
+
+The baseline runs first and alone. Every mutant then gets
+`min(--timeout-seconds, 10 s + 5 x baseline duration)`, where the baseline duration includes compiling the
+unmutated sources. The effective value is printed before the first mutant. A fast suite therefore ends an
+endless loop after seconds, and `--timeout-seconds` can only lower the value, not raise it above the
+derived one.
 
 ### Test host arguments
 
@@ -236,7 +245,7 @@ frameshift \
 
 ### Advanced Example
 
-Lowering the timeout for a fast-failing test suite:
+Capping the timeout of a slow test suite:
 
 ```bash
 frameshift \
@@ -245,7 +254,7 @@ frameshift \
   --test-dll Calculator.Tests.dll \
   --source src/Calculator/Rates.cs \
   --source src/Calculator/Discounts.cs \
-  --timeout-seconds 15
+  --timeout-seconds 30
 ```
 
 ### Exit codes
