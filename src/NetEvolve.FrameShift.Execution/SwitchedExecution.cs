@@ -12,7 +12,7 @@ using NetEvolve.FrameShift.Mutations;
 /// <summary>
 /// Executes the mutants of one run: by switching the schemata assembly where it contains them, each in a test
 /// host process of its own, and by a build of their own otherwise. Provably equivalent mutants are not
-/// executed either way.
+/// executed either way, and neither are switched mutants the run without an active mutant never reached.
 /// </summary>
 /// <remarks>
 /// The workspaces holding the schemata assembly are reused, at most one per concurrent caller. Disposing
@@ -29,6 +29,9 @@ internal sealed class SwitchedExecution : IDisposable
 
     // Equivalent mutants the schemata assembly proved to compile, so that they need no build of their own.
     private readonly HashSet<Mutation> _compiled = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
+
+    // Switched mutants the run without an active mutant never reached, so that no test can kill them.
+    private readonly HashSet<Mutation> _unreached = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentBag<MutantSwapWorkspace> _idle = [];
     private byte[]? _assemblyBytes;
     private int _total;
@@ -56,7 +59,7 @@ internal sealed class SwitchedExecution : IDisposable
     /// <summary>
     /// Gets the number of mutants executed by a build of their own.
     /// </summary>
-    public int Rebuilt => _total - _ids.Count - _equivalent.Count;
+    public int Rebuilt => _total - _ids.Count - _equivalent.Count - _unreached.Count;
 
     /// <summary>
     /// Builds the schemata assembly and runs the test host against it without an active mutant. When that
@@ -84,29 +87,33 @@ internal sealed class SwitchedExecution : IDisposable
     )
     {
         var equivalent = FindEquivalent(compilation, mutations, cancellationToken);
+        using var recording = ExecutionRecording.Create();
+        var emitStart = Stopwatch.GetTimestamp();
+        var schemata = MutantSchemataBuilder.Build(compilation, mutations, recording.DirectoryPath, cancellationToken);
+        timings.AddEmit(Stopwatch.GetElapsedTime(emitStart));
+
+        var failure = schemata.AssemblyBytes is null ? "the switched assembly does not compile" : null;
+        HashSet<int>? reached = null;
+
+        if (failure is null && schemata.Included.Any(mutant => !equivalent.ContainsKey(mutant.Mutation)))
+        {
+            failure = await CheckAsync(schemata.AssemblyBytes!, options, cancellationToken).ConfigureAwait(false);
+            reached = recording.Read();
+        }
+
+        if (failure is not null)
+        {
+            await output.WriteLineAsync($"Warning: {failure}; every mutant is built on its own.").ConfigureAwait(false);
+        }
+
         var execution = new SwitchedExecution(compilation, options, mutantTimeout, timings, equivalent)
         {
             _total = mutations.Length,
         };
 
-        var emitStart = Stopwatch.GetTimestamp();
-        var schemata = MutantSchemataBuilder.Build(compilation, mutations, cancellationToken);
-        timings.AddEmit(Stopwatch.GetElapsedTime(emitStart));
-
-        var failure = schemata.AssemblyBytes is null ? "the switched assembly does not compile" : null;
-
-        if (failure is null && schemata.Included.Any(mutant => !equivalent.ContainsKey(mutant.Mutation)))
-        {
-            failure = await CheckAsync(schemata.AssemblyBytes!, options, cancellationToken).ConfigureAwait(false);
-        }
-
         if (failure is null)
         {
-            execution.Include(schemata);
-        }
-        else
-        {
-            await output.WriteLineAsync($"Warning: {failure}; every mutant is built on its own.").ConfigureAwait(false);
+            execution.Include(schemata, reached);
         }
 
         return execution;
@@ -133,6 +140,11 @@ internal sealed class SwitchedExecution : IDisposable
             {
                 EquivalenceReason = reason,
             };
+        }
+
+        if (_unreached.Contains(mutation))
+        {
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unreached = true };
         }
 
         if (!_ids.TryGetValue(mutation, out var id))
@@ -220,7 +232,7 @@ internal sealed class SwitchedExecution : IDisposable
         return equivalent;
     }
 
-    private void Include(MutantSchemataResult schemata)
+    private void Include(MutantSchemataResult schemata, HashSet<int>? reached)
     {
         _assemblyBytes = schemata.AssemblyBytes;
 
@@ -229,6 +241,10 @@ internal sealed class SwitchedExecution : IDisposable
             if (_equivalent.ContainsKey(mutant.Mutation))
             {
                 _ = _compiled.Add(mutant.Mutation);
+            }
+            else if (reached?.Contains(mutant.Id) == false)
+            {
+                _ = _unreached.Add(mutant.Mutation);
             }
             else
             {

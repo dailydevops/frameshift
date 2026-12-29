@@ -61,4 +61,10 @@ internal sealed class MutantExecutionResult
     /// when it was executed or did not compile.
     /// </summary>
     public string? EquivalenceReason { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the mutant was reported as survived without a test host run because
+    /// no test reaches it.
+    /// </summary>
+    public bool Unreached { get; init; }
 }

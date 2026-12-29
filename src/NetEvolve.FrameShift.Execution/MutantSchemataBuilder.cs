@@ -22,16 +22,60 @@ internal static class MutantSchemataBuilder
     private const string IdsAnnotation = "FrameShiftSchemataIds";
     private const string SwitchCall = "global::NetEvolve.FrameShift.Schemata.Switch.IsActive";
 
+    // __RECORD_DIRECTORY__ is the record directory as a literal, or null. It is compiled in rather than passed by
+    // a variable, so that a child process with a cleared environment records as well.
     private const string SwitchSource = $$"""
         namespace NetEvolve.FrameShift.Schemata
         {
             internal static class Switch
             {
                 private static readonly int Active = Read();
+                private static readonly string Record = FindRecord(__RECORD_DIRECTORY__);
+                private static readonly global::System.Collections.Generic.HashSet<int> Recorded =
+                    new global::System.Collections.Generic.HashSet<int>();
+                private static readonly string RecordFile = Record == null
+                    ? null
+                    : global::System.IO.Path.Combine(
+                        Record,
+                        global::System.Environment.ProcessId + "-" + global::System.Guid.NewGuid().ToString("N") + ".ids");
 
                 internal static bool IsActive(int id)
                 {
+                    if (Record != null)
+                    {
+                        Write(id);
+                    }
+
                     return Active == id;
+                }
+
+                private static string FindRecord(string directory)
+                {
+                    return global::System.IO.Directory.Exists(directory) ? directory : null;
+                }
+
+                // Written at once, not at process exit: a killed process must not lose what it reached.
+                private static void Write(int id)
+                {
+                    lock (Recorded)
+                    {
+                        if (Recorded.Contains(id))
+                        {
+                            return;
+                        }
+
+                        try
+                        {
+                            global::System.IO.File.AppendAllText(RecordFile, id + "\n");
+                        }
+                        catch (global::System.Exception)
+                        {
+                            global::System.IO.File.Delete(
+                                global::System.IO.Path.Combine(Record, "__SENTINEL__"));
+                        }
+
+                        Recorded.Add(id);
+                    }
                 }
 
                 private static int Read()
@@ -49,11 +93,16 @@ internal static class MutantSchemataBuilder
     /// </summary>
     /// <param name="compilation">The unmutated compilation.</param>
     /// <param name="mutations">The candidate mutations together with the tree each belongs to.</param>
+    /// <param name="recordDirectory">
+    /// The directory of an <see cref="ExecutionRecording" />. While it exists, the assembly records every
+    /// mutant it reaches into it.
+    /// </param>
     /// <param name="cancellationToken">A token observed while binding and emitting.</param>
     /// <returns>The assembly, and every mutation either as included or as excluded.</returns>
     public static MutantSchemataResult Build(
         CSharpCompilation compilation,
         IEnumerable<(Mutation Mutation, SyntaxTree Tree)> mutations,
+        string? recordDirectory = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -81,7 +130,14 @@ internal static class MutantSchemataBuilder
             }
         }
 
-        var assemblyBytes = EmitWithRetry(compilation, candidates, excluded, cancellationToken);
+        var switchSource = SwitchSource
+            .Replace("__SENTINEL__", ExecutionRecording.SentinelFileName, StringComparison.Ordinal)
+            .Replace(
+                "__RECORD_DIRECTORY__",
+                recordDirectory is null ? "null" : SymbolDisplay.FormatLiteral(recordDirectory, quote: true),
+                StringComparison.Ordinal
+            );
+        var assemblyBytes = EmitWithRetry(compilation, switchSource, candidates, excluded, cancellationToken);
 
         return new MutantSchemataResult(
             assemblyBytes,
@@ -96,6 +152,7 @@ internal static class MutantSchemataBuilder
     /// </summary>
     private static byte[]? EmitWithRetry(
         CSharpCompilation compilation,
+        string switchSource,
         List<SchemataCandidate> candidates,
         ImmutableArray<SchemataMutant>.Builder excluded,
         CancellationToken cancellationToken
@@ -103,7 +160,7 @@ internal static class MutantSchemataBuilder
     {
         while (true)
         {
-            var schemata = Rewrite(compilation, candidates, cancellationToken);
+            var schemata = Rewrite(compilation, switchSource, candidates, cancellationToken);
             var emitResult = MutantAssemblyBuilder.TryEmit(schemata, cancellationToken);
 
             if (emitResult.Success)
@@ -166,6 +223,7 @@ internal static class MutantSchemataBuilder
 
     private static CSharpCompilation Rewrite(
         CSharpCompilation compilation,
+        string switchSource,
         List<SchemataCandidate> candidates,
         CancellationToken cancellationToken
     )
@@ -187,7 +245,7 @@ internal static class MutantSchemataBuilder
 
         return result.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
-                SwitchSource,
+                switchSource,
                 options,
                 "FrameShiftSwitch.g.cs",
                 cancellationToken: cancellationToken
