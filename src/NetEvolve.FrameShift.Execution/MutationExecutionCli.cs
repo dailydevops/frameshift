@@ -308,7 +308,7 @@ internal static class MutationExecutionCli
                 $"""
                 Baseline duration: {baselineDuration.TotalSeconds:F2} s
                 Total duration: {totalDuration.TotalSeconds:F2} s
-                Mutants per second: {mutantsPerSecond:F2}
+                Mutants per second: {mutantsPerSecond:F3}
                 Emit, accumulated over all mutants: {timings.Emit.TotalSeconds:F2} s
                 Workspace preparation, accumulated over all mutants: {timings.Workspace.TotalSeconds:F2} s
                 Test host, accumulated over all mutants: {timings.TestHost.TotalSeconds:F2} s
