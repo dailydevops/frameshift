@@ -1,0 +1,262 @@
+namespace NetEvolve.FrameShift.Execution;
+
+using System.Collections.Immutable;
+using System.Globalization;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using NetEvolve.FrameShift.Mutations;
+
+/// <summary>
+/// Compiles all mutants into one assembly (mutant schemata): every mutated node is rewritten into a switch
+/// between its mutants and the original, and the environment variable
+/// <see cref="EnvironmentVariableName" /> selects at most one of them when the assembly is loaded.
+/// </summary>
+internal static class MutantSchemataBuilder
+{
+    /// <summary>
+    /// The environment variable carrying the id of the active mutant. It is read once per process.
+    /// </summary>
+    public const string EnvironmentVariableName = "FRAMESHIFT_ACTIVE_MUTANT";
+
+    private const string IdsAnnotation = "FrameShiftSchemataIds";
+    private const string SwitchCall = "global::NetEvolve.FrameShift.Schemata.Switch.IsActive";
+
+    private const string SwitchSource = $$"""
+        namespace NetEvolve.FrameShift.Schemata
+        {
+            internal static class Switch
+            {
+                private static readonly int Active = Read();
+
+                internal static bool IsActive(int id)
+                {
+                    return Active == id;
+                }
+
+                private static int Read()
+                {
+                    int id;
+                    var value = global::System.Environment.GetEnvironmentVariable("{{EnvironmentVariableName}}");
+                    return int.TryParse(value, out id) ? id : 0;
+                }
+            }
+        }
+        """;
+
+    /// <summary>
+    /// Builds the schemata assembly of <paramref name="mutations" />.
+    /// </summary>
+    /// <param name="compilation">The unmutated compilation.</param>
+    /// <param name="mutations">The candidate mutations together with the tree each belongs to.</param>
+    /// <param name="cancellationToken">A token observed while binding and emitting.</param>
+    /// <returns>The assembly, and every mutation either as included or as excluded.</returns>
+    public static MutantSchemataResult Build(
+        CSharpCompilation compilation,
+        IEnumerable<(Mutation Mutation, SyntaxTree Tree)> mutations,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+        ArgumentNullException.ThrowIfNull(mutations);
+
+        var candidates = new List<SchemataCandidate>();
+        var excluded = ImmutableArray.CreateBuilder<SchemataMutant>();
+        var id = 0;
+
+        foreach (var (mutation, tree) in mutations)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var mutant = new SchemataMutant(++id, mutation, tree);
+            var candidate = SchemataEligibility.TryCreate(compilation, mutant, cancellationToken);
+
+            if (candidate is null)
+            {
+                excluded.Add(mutant with { Id = 0 });
+            }
+            else
+            {
+                candidates.Add(candidate);
+            }
+        }
+
+        var assemblyBytes = EmitWithRetry(compilation, candidates, excluded, cancellationToken);
+
+        return new MutantSchemataResult(
+            assemblyBytes,
+            [.. candidates.Select(candidate => candidate.Mutant)],
+            excluded.ToImmutable()
+        );
+    }
+
+    /// <summary>
+    /// Emits the candidates, moving those at error positions to <paramref name="excluded" /> until the emit
+    /// succeeds. Every round removes at least one candidate or ends the loop, so it terminates.
+    /// </summary>
+    private static byte[]? EmitWithRetry(
+        CSharpCompilation compilation,
+        List<SchemataCandidate> candidates,
+        ImmutableArray<SchemataMutant>.Builder excluded,
+        CancellationToken cancellationToken
+    )
+    {
+        while (true)
+        {
+            var schemata = Rewrite(compilation, candidates, cancellationToken);
+            var emitResult = MutantAssemblyBuilder.TryEmit(schemata, cancellationToken);
+
+            if (emitResult.Success)
+            {
+                return emitResult.AssemblyBytes;
+            }
+
+            var failed = FindFailed(emitResult.Diagnostics, candidates);
+
+            foreach (var candidate in candidates.Where(candidate => failed.Contains(candidate.Mutant.Id)))
+            {
+                excluded.Add(candidate.Mutant with { Id = 0 });
+            }
+
+            if (candidates.RemoveAll(candidate => failed.Contains(candidate.Mutant.Id)) == 0)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static HashSet<int> FindFailed(ImmutableArray<Diagnostic> diagnostics, List<SchemataCandidate> candidates)
+    {
+        var failed = new HashSet<int>();
+
+        foreach (var diagnostic in diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            var tree = diagnostic.Location.SourceTree;
+            var annotated = tree
+                ?.GetRoot()
+                .FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+                .AncestorsAndSelf()
+                .FirstOrDefault(node => node.HasAnnotations(IdsAnnotation));
+
+            if (annotated is not null)
+            {
+                failed.UnionWith(
+                    annotated
+                        .GetAnnotations(IdsAnnotation)
+                        .SelectMany(annotation => annotation.Data!.Split(','))
+                        .Select(data => int.Parse(data, CultureInfo.InvariantCulture))
+                );
+
+                continue;
+            }
+
+            // Not attributable: give up the whole file, or everything when the error is in no mutated file.
+            var inFile = candidates
+                .Where(candidate =>
+                    string.Equals(candidate.Mutant.Tree.FilePath, tree?.FilePath, StringComparison.Ordinal)
+                )
+                .Select(candidate => candidate.Mutant.Id)
+                .ToList();
+
+            failed.UnionWith(inFile.Count > 0 ? inFile : candidates.Select(candidate => candidate.Mutant.Id));
+        }
+
+        return failed;
+    }
+
+    private static CSharpCompilation Rewrite(
+        CSharpCompilation compilation,
+        List<SchemataCandidate> candidates,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = compilation.WithOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Release));
+
+        foreach (var group in candidates.GroupBy(candidate => candidate.Mutant.Tree))
+        {
+            var targets = group.ToLookup(candidate => candidate.Target);
+            var root = group.Key.GetRoot(cancellationToken);
+            var rewritten = root.ReplaceNodes(targets.Select(target => target.Key), (original, current) =>
+                Switch(current, [.. targets[original]])
+            );
+
+            result = result.ReplaceSyntaxTree(group.Key, group.Key.WithRootAndOptions(rewritten, group.Key.Options));
+        }
+
+        var options = (CSharpParseOptions?)compilation.SyntaxTrees.FirstOrDefault()?.Options;
+
+        return result.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                SwitchSource,
+                options,
+                "FrameShiftSwitch.g.cs",
+                cancellationToken: cancellationToken
+            )
+        );
+    }
+
+    /// <summary>
+    /// Puts the switch around <paramref name="original" />, which already carries the switches of its
+    /// descendants. Each mutant copy is annotated with its id and the whole switch with all of them, so that an
+    /// error can be traced back.
+    /// </summary>
+    private static SyntaxNode Switch(SyntaxNode original, SchemataCandidate[] candidates)
+    {
+        var inner = original.WithoutTrivia();
+        SyntaxNode switched = inner is ExpressionSyntax expression
+            ? SwitchExpression(expression, candidates)
+            : SwitchStatement((StatementSyntax)inner, candidates);
+
+        return switched
+            .WithAdditionalAnnotations(Ids(candidates.Select(candidate => candidate.Mutant.Id)))
+            .WithTriviaFrom(original);
+    }
+
+    private static ParenthesizedExpressionSyntax SwitchExpression(
+        ExpressionSyntax original,
+        SchemataCandidate[] candidates
+    )
+    {
+        var type = SyntaxFactory.ParseTypeName(candidates[0].TypeName!);
+        ExpressionSyntax result = Cast(type, original);
+
+        foreach (var candidate in candidates.Reverse())
+        {
+            var mutant = Cast(type, (ExpressionSyntax)candidate.Replacement.WithoutTrivia());
+
+            result = SyntaxFactory.ConditionalExpression(
+                IsActive(candidate.Mutant.Id),
+                mutant.WithAdditionalAnnotations(Ids([candidate.Mutant.Id])),
+                result
+            );
+        }
+
+        return SyntaxFactory.ParenthesizedExpression(result);
+    }
+
+    private static CastExpressionSyntax Cast(TypeSyntax type, ExpressionSyntax expression) =>
+        SyntaxFactory.CastExpression(type, SyntaxFactory.ParenthesizedExpression(expression));
+
+    private static BlockSyntax SwitchStatement(StatementSyntax original, SchemataCandidate[] candidates)
+    {
+        // Always blocks, so that no surrounding else can attach to the new if.
+        StatementSyntax result = SyntaxFactory.Block(original);
+
+        foreach (var candidate in candidates.Reverse())
+        {
+            var mutant = SyntaxFactory
+                .Block((StatementSyntax)candidate.Replacement.WithoutTrivia())
+                .WithAdditionalAnnotations(Ids([candidate.Mutant.Id]));
+
+            result = SyntaxFactory.IfStatement(IsActive(candidate.Mutant.Id), mutant, SyntaxFactory.ElseClause(result));
+        }
+
+        return SyntaxFactory.Block(result);
+    }
+
+    private static ExpressionSyntax IsActive(int id) =>
+        SyntaxFactory.ParseExpression(string.Create(CultureInfo.InvariantCulture, $"{SwitchCall}({id})"));
+
+    private static SyntaxAnnotation Ids(IEnumerable<int> ids) =>
+        new SyntaxAnnotation(IdsAnnotation, string.Join(',', ids));
+}
