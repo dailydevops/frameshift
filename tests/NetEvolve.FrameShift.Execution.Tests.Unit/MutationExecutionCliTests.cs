@@ -584,6 +584,61 @@ public class MutationExecutionCliTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_EndlessLoopMutantOnAFastSuite_EndsWellBeforeTheConfiguredTimeout()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-derived-timeout-");
+        var processIds = directory.CreateSubdirectory("pids");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+            await PrepareTestOutputAsync(directory.FullName, HangingHost(processIds.FullName)).ConfigureAwait(false);
+
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var (score, output) = await RunWithReportOptionsAsync(
+                    directory.FullName,
+                    sourcePath,
+                    "--timeout-seconds",
+                    "600"
+                )
+                .ConfigureAwait(false);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(score.TimedOut).IsGreaterThan(0);
+                _ = await Assert
+                    .That(System.Diagnostics.Stopwatch.GetElapsedTime(start))
+                    .IsLessThan(TimeSpan.FromSeconds(300));
+                _ = await Assert.That(output).Contains("Timeout per mutant: ");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(60, 1, 15)]
+    [Arguments(60, 10, 60)]
+    [Arguments(600, 10, 60)]
+    [Arguments(5, 1, 5)]
+    public async Task DeriveMutantTimeout_IsTenSecondsPlusFiveBaselines_CappedByTheConfiguredTimeout(
+        int configuredSeconds,
+        int baselineSeconds,
+        int expectedSeconds
+    )
+    {
+        var timeout = MutationExecutionCli.DeriveMutantTimeout(
+            TimeSpan.FromSeconds(configuredSeconds),
+            TimeSpan.FromSeconds(baselineSeconds)
+        );
+
+        _ = await Assert.That(timeout).IsEqualTo(TimeSpan.FromSeconds(expectedSeconds));
+    }
+
     private static async Task<(MutationScore Score, string Output)> RunWithReportOptionsAsync(
         string testOutputDirectory,
         string sourcePath,

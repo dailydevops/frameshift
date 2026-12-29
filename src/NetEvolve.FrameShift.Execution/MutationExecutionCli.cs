@@ -63,15 +63,30 @@ internal static class MutationExecutionCli
         var baselineDuration = Stopwatch.GetElapsedTime(baselineStart);
         var mutations = CreateMutations(compilation, sourceTrees);
 
+        var mutantTimeout = DeriveMutantTimeout(options.Timeout, baselineDuration);
         await output
             .WriteLineAsync(
-                $"Found {mutations.Length} candidate mutation(s) across {options.SourceFilePaths.Length} file(s)."
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"""
+                    Found {mutations.Length} candidate mutation(s) across {options.SourceFilePaths.Length} file(s).
+                    Timeout per mutant: {mutantTimeout.TotalSeconds:F2} s
+                    """
+                )
             )
             .ConfigureAwait(false);
 
         var timings = new PhaseTimings();
         var mutantsStart = Stopwatch.GetTimestamp();
-        var results = await ExecuteMutantsAsync(compilation, mutations, options, output, timings, cancellationToken)
+        var results = await ExecuteMutantsAsync(
+                compilation,
+                mutations,
+                options,
+                mutantTimeout,
+                output,
+                timings,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         var mutantsDuration = Stopwatch.GetElapsedTime(mutantsStart);
@@ -94,6 +109,7 @@ internal static class MutationExecutionCli
         Compilation compilation,
         ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
         ExecutionCliOptions options,
+        TimeSpan mutantTimeout,
         TextWriter output,
         PhaseTimings timings,
         CancellationToken cancellationToken
@@ -119,7 +135,7 @@ internal static class MutationExecutionCli
                             options.TestOutputDirectory,
                             options.ProductionAssemblyFileName,
                             options.TestAssemblyFileName,
-                            options.Timeout,
+                            mutantTimeout,
                             timings,
                             options.TestArguments,
                             EquivalentMutants.GetReason(
@@ -150,6 +166,17 @@ internal static class MutationExecutionCli
             .ConfigureAwait(false);
 
         return [.. results];
+    }
+
+    /// <summary>
+    /// Returns how long one mutant may run: 10 seconds plus five times the baseline, so that an endless loop
+    /// does not block a worker on a fast suite. <paramref name="configuredTimeout" /> is the upper limit.
+    /// </summary>
+    internal static TimeSpan DeriveMutantTimeout(TimeSpan configuredTimeout, TimeSpan baselineDuration)
+    {
+        var derived = TimeSpan.FromSeconds(10) + (5 * baselineDuration);
+
+        return derived < configuredTimeout ? derived : configuredTimeout;
     }
 
     /// <summary>
