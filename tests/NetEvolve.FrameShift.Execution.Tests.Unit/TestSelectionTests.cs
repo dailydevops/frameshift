@@ -289,6 +289,55 @@ public class TestSelectionTests
         _ = await Assert.That(output.ToString()).Contains($"Tests are not selected per mutant: {reason}.");
     }
 
+    [Test]
+    public async Task PrepareAsync_CancelledWhileRecording_ThrowsInsteadOfSelectingNoTest()
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        // Never connects in server mode, so that the recording is still running when the run is cancelled.
+        const string suite = """
+            namespace Fixture;
+
+            using System;
+
+            public sealed class Suite
+            {
+                public void Passes() { if (Subject.F(1) != 2) throw new Exception(); }
+
+                [System.Runtime.CompilerServices.ModuleInitializer]
+                internal static void Start()
+                {
+                    if (Array.IndexOf(Environment.GetCommandLineArgs(), "--server") >= 0)
+                    {
+                        System.Threading.Thread.Sleep(-1);
+                    }
+                }
+            }
+            """;
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        _ = await Assert
+            .That(async () =>
+            {
+                using var execution = await SwitchedExecution
+                    .PrepareAsync(
+                        fixture.Compilation,
+                        fixture.Mutations,
+                        options,
+                        options.Timeout,
+                        output,
+                        new PhaseTimings(),
+                        cancellation.Token
+                    )
+                    .ConfigureAwait(false);
+            })
+            .Throws<OperationCanceledException>();
+        _ = await Assert.That(output.ToString()).IsEmpty();
+    }
+
     private static async Task AssertRunsAsync(List<Run> runs, string original, string[] tests)
     {
         var started = runs.Where(run => Is(run, original))
