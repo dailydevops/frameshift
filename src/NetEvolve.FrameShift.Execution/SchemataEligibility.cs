@@ -292,7 +292,15 @@ internal static class SchemataEligibility
         var mutated = tree.GetRoot(cancellationToken).GetAnnotatedNodes(marker).OfType<ExpressionSyntax>().First();
         var typeName = GetCommonTypeName(model, expression, mutatedModel, mutated);
 
-        return typeName is null ? null : new SchemataCandidate(mutant, target, replacement, typeName);
+        if (typeName is null)
+        {
+            return null;
+        }
+
+        var observes =
+            ValueObservation.IsObservable(model, expression) && ValueObservation.IsObservable(mutatedModel, mutated);
+
+        return new SchemataCandidate(mutant with { ObservesValue = observes }, target, replacement, typeName);
     }
 
     private static bool IsError(Diagnostic diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error;

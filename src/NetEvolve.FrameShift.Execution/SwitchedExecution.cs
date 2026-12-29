@@ -12,7 +12,8 @@ using NetEvolve.FrameShift.Mutations;
 /// <summary>
 /// Executes the mutants of one run: by switching the schemata assembly where it contains them, each in a test
 /// host process of its own, and by a build of their own otherwise. Provably equivalent mutants are not
-/// executed either way, and neither are switched mutants the run without an active mutant never reached.
+/// executed either way, and neither are switched mutants the run without an active mutant never reached or whose
+/// value never differed from the original's in it.
 /// </summary>
 /// <remarks>
 /// The workspaces holding the schemata assembly are reused, at most one per concurrent caller. Disposing
@@ -32,6 +33,9 @@ internal sealed class SwitchedExecution : IDisposable
 
     // Switched mutants the run without an active mutant never reached, so that no test can kill them.
     private readonly HashSet<Mutation> _unreached = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
+
+    // Switched mutants whose value never differed from the original's in that run.
+    private readonly HashSet<Mutation> _unchanged = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentBag<MutantSwapWorkspace> _idle = [];
     private byte[]? _assemblyBytes;
     private int _total;
@@ -59,7 +63,7 @@ internal sealed class SwitchedExecution : IDisposable
     /// <summary>
     /// Gets the number of mutants executed by a build of their own.
     /// </summary>
-    public int Rebuilt => _total - _ids.Count - _equivalent.Count - _unreached.Count;
+    public int Rebuilt => _total - _ids.Count - _equivalent.Count - _unreached.Count - _unchanged.Count;
 
     /// <summary>
     /// Builds the schemata assembly and runs the test host against it without an active mutant. When that
@@ -132,20 +136,12 @@ internal sealed class SwitchedExecution : IDisposable
         CancellationToken cancellationToken = default
     )
     {
+        if (Skip(mutation) is { } skipped)
+        {
+            return skipped;
+        }
+
         var reason = _equivalent.GetValueOrDefault(mutation);
-
-        if (_compiled.Contains(mutation))
-        {
-            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
-            {
-                EquivalenceReason = reason,
-            };
-        }
-
-        if (_unreached.Contains(mutation))
-        {
-            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unreached = true };
-        }
 
         if (!_ids.TryGetValue(mutation, out var id))
         {
@@ -188,6 +184,27 @@ internal sealed class SwitchedExecution : IDisposable
             _timings.AddTestHost(Stopwatch.GetElapsedTime(hostStart));
             _idle.Add(workspace);
         }
+    }
+
+    // The result of a mutant that needs no test host run, or null.
+    private MutantExecutionResult? Skip(Mutation mutation)
+    {
+        if (_compiled.Contains(mutation))
+        {
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            {
+                EquivalenceReason = _equivalent[mutation],
+            };
+        }
+
+        if (_unreached.Contains(mutation))
+        {
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unreached = true };
+        }
+
+        return _unchanged.Contains(mutation)
+            ? new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unchanged = true }
+            : null;
     }
 
     /// <summary>
@@ -242,9 +259,13 @@ internal sealed class SwitchedExecution : IDisposable
             {
                 _ = _compiled.Add(mutant.Mutation);
             }
-            else if (reached?.Contains(mutant.Id) == false)
+            else if (reached?.Contains(mutant.Id) == false && !reached.Contains(-mutant.Id))
             {
                 _ = _unreached.Add(mutant.Mutation);
+            }
+            else if (mutant.ObservesValue && reached?.Contains(-mutant.Id) == false)
+            {
+                _ = _unchanged.Add(mutant.Mutation);
             }
             else
             {

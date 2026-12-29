@@ -3,7 +3,8 @@ namespace NetEvolve.FrameShift.Execution;
 using System.Globalization;
 
 /// <summary>
-/// The temporary directory the schemata assembly records into which mutants a run reaches, see
+/// The temporary directory the schemata assembly records into which mutants a run reaches, and with a negative
+/// id which of them had a value that differed from the original's, see
 /// <see cref="MutantSchemataBuilder.Build" />. Every process appends to a file of its own as soon as it first
 /// reaches a mutant, so a process that is killed loses nothing. Disposing removes the directory, which ends the
 /// recording: the assembly only records while it exists.
@@ -64,7 +65,7 @@ internal sealed class ExecutionRecording : IDisposable
 
             foreach (var line in text[..^1].Split('\n'))
             {
-                if (!int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                if (!int.TryParse(line, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id))
                 {
                     return null;
                 }
