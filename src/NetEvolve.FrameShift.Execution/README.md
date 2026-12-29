@@ -25,6 +25,7 @@ for real, against every generated mutant.
 - Reuses the same mutation operators as the [`NetEvolve.FrameShift`](https://www.nuget.org/packages/NetEvolve.FrameShift/)
   analyzer, so a mutant produced here is the same mutant that analyzer would have reported as a
   gap.
+- A provably equivalent mutant is not executed, see [Equivalent mutants](#equivalent-mutants).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -170,6 +171,23 @@ For NUnit, the settings file sets `StopOnError`:
 
 xUnit v2 has no entry: its test assembly is not a test host. Run with `dotnet exec` it exits with `0`
 without executing a test, so every mutant is reported as survived.
+
+### Equivalent mutants
+
+A mutant that provably cannot change behaviour is reported as `Survived` without a test host run, and the
+progress line names the reason:
+
+```text
+[3/17] Calculator.cs:8 '+ => -' -> Survived (not executed: the mutated expression folds to the same constant)
+```
+
+This covers mutants that are syntactically identical to the original, that fold to the same constant outside
+of an argument list, or that sit in an already unreachable statement. It uses the classifier behind
+[FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md), but that rule's other
+reasons describe mutants which are not worth a diagnostic although a test can still kill them, so those are
+executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the
+score like any other survivor. The one difference to executing it: a slow or flaky test suite can no longer
+turn it into `Timed out` or `Killed`.
 
 ### Timings
 

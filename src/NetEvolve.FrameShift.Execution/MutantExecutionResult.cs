@@ -55,4 +55,10 @@ internal sealed class MutantExecutionResult
     /// a subprocess through <see cref="ProcessTestHostRunner" />; otherwise <see langword="null" />.
     /// </summary>
     public string? Diagnostics { get; }
+
+    /// <summary>
+    /// Gets why the mutant was reported as survived without a test host run, or <see langword="null" />
+    /// when it was executed or did not compile.
+    /// </summary>
+    public string? EquivalenceReason { get; init; }
 }

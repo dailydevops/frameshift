@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using NetEvolve.FrameShift.Equivalence;
 using NetEvolve.FrameShift.Execution.Reports;
 using NetEvolve.FrameShift.Mutations;
 
@@ -101,6 +102,8 @@ internal static class MutationExecutionCli
         var results = new MutantExecutionResult[mutations.Length];
         using var outputLock = new SemaphoreSlim(1, 1);
 
+        var unreachableCode = new UnreachableCodeDiagnosticsCache();
+
         await Parallel
             .ForEachAsync(
                 Enumerable.Range(0, mutations.Length),
@@ -119,6 +122,12 @@ internal static class MutationExecutionCli
                             options.Timeout,
                             timings,
                             options.TestArguments,
+                            EquivalentMutants.GetReason(
+                                mutation,
+                                compilation.GetSemanticModel(tree),
+                                unreachableCode,
+                                token
+                            ),
                             token
                         )
                         .ConfigureAwait(false);
@@ -284,8 +293,9 @@ internal static class MutationExecutionCli
         MutantExecutionResult result
     )
     {
+        var notExecuted = result.EquivalenceReason is { } reason ? $" (not executed: {reason})" : null;
         var block =
-            $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}";
+            $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}{notExecuted}";
 
         if (result.Diagnostics is { Length: > 0 })
         {
