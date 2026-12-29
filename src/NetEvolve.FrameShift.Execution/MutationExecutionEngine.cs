@@ -189,7 +189,7 @@ internal static class MutationExecutionEngine
                 timeout,
                 timings,
                 testArguments,
-                cancellationToken
+                cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
 
@@ -208,6 +208,7 @@ internal static class MutationExecutionEngine
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
     /// <param name="testArguments">Arguments appended to the test host command line.</param>
     /// <param name="cancellationToken">A token observed while running the host.</param>
+    /// <param name="activeMutant">The mutant to activate, see <see cref="ProcessTestHostRunner.RunAsync" />.</param>
     /// <returns>The outcome of the run.</returns>
     public static async Task<TestHostRunResult> RunTestHostAsync(
         byte[] assemblyBytes,
@@ -217,6 +218,7 @@ internal static class MutationExecutionEngine
         TimeSpan timeout,
         PhaseTimings? timings = null,
         ImmutableArray<string> testArguments = default,
+        int? activeMutant = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -229,7 +231,7 @@ internal static class MutationExecutionEngine
             var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
 
             return await ProcessTestHostRunner
-                .RunAsync(testAssemblyPath, timeout, testArguments, cancellationToken)
+                .RunAsync(testAssemblyPath, timeout, testArguments, activeMutant, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -320,7 +322,7 @@ internal static class MutationExecutionEngine
     /// survived; anything else means a test noticed it, so it was killed; and a timeout is its own
     /// verdict, because a hung host answers neither question.
     /// </summary>
-    private static MutantExecutionResult Classify(Mutation mutation, TestHostRunResult runResult)
+    internal static MutantExecutionResult Classify(Mutation mutation, TestHostRunResult runResult)
     {
         if (runResult.TimedOut)
         {

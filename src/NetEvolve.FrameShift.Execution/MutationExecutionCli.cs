@@ -6,15 +6,13 @@ using System.Globalization;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using NetEvolve.FrameShift.Equivalence;
 using NetEvolve.FrameShift.Execution.Reports;
 using NetEvolve.FrameShift.Mutations;
 
 /// <summary>
 /// The runnable core of the execution CLI: recompile the given production source files, generate every
-/// candidate mutation of them, and run each one through
-/// <see cref="MutationExecutionEngine.ExecuteViaTestHostAsync" /> against the given, already-built test
-/// project.
+/// candidate mutation of them, and run each one through <see cref="SwitchedExecution" /> against the given,
+/// already-built test project.
 /// </summary>
 /// <remarks>
 /// The production compilation is deliberately built fresh from source here, referencing every other
@@ -106,7 +104,7 @@ internal static class MutationExecutionCli
     }
 
     private static async Task<ImmutableArray<MutantExecutionResult>> ExecuteMutantsAsync(
-        Compilation compilation,
+        CSharpCompilation compilation,
         ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
         ExecutionCliOptions options,
         TimeSpan mutantTimeout,
@@ -117,8 +115,14 @@ internal static class MutationExecutionCli
     {
         var results = new MutantExecutionResult[mutations.Length];
         using var outputLock = new SemaphoreSlim(1, 1);
-
-        var unreachableCode = new UnreachableCodeDiagnosticsCache();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(compilation, mutations, options, mutantTimeout, output, timings, cancellationToken)
+            .ConfigureAwait(false);
+        await output
+            .WriteLineAsync(
+                $"{execution.Switched} mutant(s) run by switching, " + $"{execution.Rebuilt} by a build of their own."
+            )
+            .ConfigureAwait(false);
 
         await Parallel
             .ForEachAsync(
@@ -127,26 +131,7 @@ internal static class MutationExecutionCli
                 async (index, token) =>
                 {
                     var (mutation, tree) = mutations[index];
-                    var result = await MutationExecutionEngine
-                        .ExecuteViaTestHostAsync(
-                            compilation,
-                            mutation,
-                            tree,
-                            options.TestOutputDirectory,
-                            options.ProductionAssemblyFileName,
-                            options.TestAssemblyFileName,
-                            mutantTimeout,
-                            timings,
-                            options.TestArguments,
-                            EquivalentMutants.GetReason(
-                                mutation,
-                                compilation.GetSemanticModel(tree),
-                                unreachableCode,
-                                token
-                            ),
-                            token
-                        )
-                        .ConfigureAwait(false);
+                    var result = await execution.ExecuteAsync(mutation, tree, token).ConfigureAwait(false);
 
                     results[index] = result;
 

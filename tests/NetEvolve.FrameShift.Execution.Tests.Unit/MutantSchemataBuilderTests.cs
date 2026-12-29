@@ -30,6 +30,16 @@ public class MutantSchemataBuilderTests
     }
 
     [Test]
+    public async Task Build_Assembly_HasTheOptimizationLevelOfThePerMutantBuild()
+    {
+        var fixture = _fixture.Value;
+        var original = MutantAssemblyBuilder.TryEmit(fixture.Compilation).AssemblyBytes!;
+
+        _ = await Assert.That(JitOptimizerDisabled(fixture.Result.AssemblyBytes!)).IsTrue();
+        _ = await Assert.That(JitOptimizerDisabled(original)).IsTrue();
+    }
+
+    [Test]
     public async Task Build_EveryIncludedMutant_BehavesLikeItsPerMutantBuild()
     {
         var fixture = _fixture.Value;
@@ -171,6 +181,27 @@ public class MutantSchemataBuilderTests
         _ = await Assert.That(fixture.Result.AssemblyBytes).IsNull();
         _ = await Assert.That(fixture.Result.Included).IsEmpty();
         _ = await Assert.That(fixture.Result.Excluded.Length).IsEqualTo(fixture.Mutations.Length);
+    }
+
+    private static bool JitOptimizerDisabled(byte[] assemblyBytes)
+    {
+        var context = new AssemblyLoadContext("optimization", isCollectible: true);
+
+        try
+        {
+            using var stream = new MemoryStream(assemblyBytes);
+
+            return context
+                .LoadFromStream(stream)
+                .GetCustomAttributes(typeof(System.Diagnostics.DebuggableAttribute), inherit: false)
+                .Cast<System.Diagnostics.DebuggableAttribute>()
+                .Single()
+                .IsJITOptimizerDisabled;
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     private static Fixture Build(string subject, string? other = null)

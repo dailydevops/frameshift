@@ -170,7 +170,7 @@ internal static class MutantSchemataBuilder
         CancellationToken cancellationToken
     )
     {
-        var result = compilation.WithOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Release));
+        var result = compilation;
 
         foreach (var group in candidates.GroupBy(candidate => candidate.Mutant.Tree))
         {

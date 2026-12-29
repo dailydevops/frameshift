@@ -66,8 +66,8 @@ public class MutationExecutionCliEquivalenceTests
             _ = await Assert
                 .That(skipped.Any(line => line.Contains(UnreachableReason, StringComparison.Ordinal)))
                 .IsTrue();
-            // One run for the baseline, one for every mutant that compiled and was not skipped.
-            _ = await Assert.That(runs).IsEqualTo(1 + score.Results.Length - score.BuildFailed - skipped.Length);
+            // The baseline, the run without an active mutant, and every mutant that compiled and was not skipped.
+            _ = await Assert.That(runs).IsEqualTo(2 + score.Results.Length - score.BuildFailed - skipped.Length);
         }
     }
 

@@ -2,6 +2,7 @@ namespace NetEvolve.FrameShift.Execution;
 
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 /// <summary>
@@ -33,6 +34,11 @@ internal static class ProcessTestHostRunner
     /// The time to wait before the process is killed and the run is reported as timed out.
     /// </param>
     /// <param name="arguments">Arguments appended unchanged after the assembly path.</param>
+    /// <param name="activeMutant">
+    /// The id of the mutant a schemata assembly activates in this process, see
+    /// <see cref="MutantSchemataBuilder.EnvironmentVariableName" />; <see langword="null" /> leaves the
+    /// environment as inherited.
+    /// </param>
     /// <param name="cancellationToken">A token observed while waiting for the process to exit.</param>
     /// <returns>The outcome of the run.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="assemblyPath" /> is <see langword="null" />.</exception>
@@ -40,12 +46,13 @@ internal static class ProcessTestHostRunner
         string assemblyPath,
         TimeSpan timeout,
         ImmutableArray<string> arguments = default,
+        int? activeMutant = null,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(assemblyPath);
 
-        var startInfo = CreateStartInfo(assemblyPath, arguments);
+        var startInfo = CreateStartInfo(assemblyPath, arguments, activeMutant);
 
         var standardOutput = new StringBuilder();
         var standardError = new StringBuilder();
@@ -91,7 +98,11 @@ internal static class ProcessTestHostRunner
         }
     }
 
-    private static ProcessStartInfo CreateStartInfo(string assemblyPath, ImmutableArray<string> arguments)
+    private static ProcessStartInfo CreateStartInfo(
+        string assemblyPath,
+        ImmutableArray<string> arguments,
+        int? activeMutant
+    )
     {
         // Resolving "dotnet" through PATH, rather than an absolute path, is deliberate: it is the exact
         // same executable this process itself was very likely started with, and there is no single
@@ -111,6 +122,13 @@ internal static class ProcessTestHostRunner
         foreach (var argument in arguments.IsDefault ? [] : arguments)
         {
             startInfo.ArgumentList.Add(argument);
+        }
+
+        if (activeMutant is { } id)
+        {
+            startInfo.Environment[MutantSchemataBuilder.EnvironmentVariableName] = id.ToString(
+                CultureInfo.InvariantCulture
+            );
         }
 
         return startInfo;
