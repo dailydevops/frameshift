@@ -15,8 +15,8 @@
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
-  --test-arg           An argument passed unchanged to every test host, e.g. a fail-fast flag
-                           of the test framework. Repeatable.
+  --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
+                           stop at the first failing test without one.
   --report-format      The format of the end-of-run report: 'console', 'html',
                            'markdown' or 'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for
