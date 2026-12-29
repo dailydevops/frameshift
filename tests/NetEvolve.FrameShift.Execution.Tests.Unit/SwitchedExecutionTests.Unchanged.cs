@@ -24,15 +24,26 @@ public partial class SwitchedExecutionTests
         "+ => -",
         true
     )]
-    // -0.0 + 0.0 is 0.0 and -0.0 - 0.0 is -0.0, which == does not tell apart.
+    // -0.0 + 0.0 is 0.0 and -0.0 - 0.0 is -0.0, which == does not tell apart. The probes compare bits: formatted
+    // numbers depend on the culture, which can differ between this process and the test host.
     [Arguments(
         "public static double F(double a, double b) => a + b;",
-        "\"\" + 1 / Subject.F(-0.0, 0.0)",
+        "\"\" + System.BitConverter.DoubleToInt64Bits(Subject.F(-0.0, 0.0))",
         "+ => -",
         false
     )]
-    [Arguments("public static float F(float a, float b) => a + b;", "\"\" + 1 / Subject.F(-0f, 0f)", "+ => -", false)]
-    [Arguments("public static double F(double a, double b) => a + b;", "\"\" + Subject.F(1.5, 0.0)", "+ => -", true)]
+    [Arguments(
+        "public static float F(float a, float b) => a + b;",
+        "\"\" + System.BitConverter.SingleToInt32Bits(Subject.F(-0f, 0f))",
+        "+ => -",
+        false
+    )]
+    [Arguments(
+        "public static double F(double a, double b) => a + b;",
+        "\"\" + System.BitConverter.DoubleToInt64Bits(Subject.F(1.5, 0.0))",
+        "+ => -",
+        true
+    )]
     // The mutant throws.
     [Arguments("public static int F(int a, int b) => a * b;", "\"\" + Subject.F(0, 0)", "* => /", false)]
     // The original throws, the mutant does not.
