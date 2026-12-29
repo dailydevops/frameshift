@@ -251,6 +251,44 @@ public class TestSelectionTests
         }
     }
 
+    // Module initializers stand in for hosts that do not speak the protocol.
+    [Test]
+    [Arguments("the test host exited without connecting", "System.Environment.Exit(0);")]
+    [Arguments("a test host in server mode timed out", "System.Threading.Thread.Sleep(-1);")]
+    [Arguments(
+        "a test host in server mode did not exit with code 0",
+        "AppDomain.CurrentDomain.ProcessExit += (_, _) => Environment.ExitCode = 1;"
+    )]
+    public async Task PrepareAsync_WhenTheHostCannotServeTests_SaysWhy(string reason, string onServer)
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        var suite = $$"""
+            namespace Fixture;
+
+            using System;
+
+            public sealed class Suite
+            {
+                public void Passes() { if (Subject.F(1) != 2) throw new Exception(); }
+
+                [System.Runtime.CompilerServices.ModuleInitializer]
+                internal static void Start()
+                {
+                    if (Array.IndexOf(Environment.GetCommandLineArgs(), "--server") >= 0) { {{onServer}} }
+                }
+            }
+            """;
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions("--timeout-seconds", "20");
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(output.ToString()).Contains($"Tests are not selected per mutant: {reason}.");
+    }
+
     private static async Task AssertRunsAsync(List<Run> runs, string original, string[] tests)
     {
         var started = runs.Where(run => Is(run, original))

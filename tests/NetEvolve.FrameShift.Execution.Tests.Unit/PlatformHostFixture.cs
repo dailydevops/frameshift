@@ -169,9 +169,9 @@ internal sealed class PlatformHostFixture : IDisposable
                 HostFileName,
                 "--source",
                 Path.Combine(_directory.FullName, ProductionFileName), // Only has to exist; nothing reads it here.
-                "--timeout-seconds",
-                "120",
-                .. extraArgs,
+                .. extraArgs.Contains("--timeout-seconds", StringComparer.Ordinal)
+                    ? extraArgs
+                    : ["--timeout-seconds", "120", .. extraArgs],
             ],
             out var options,
             out var error

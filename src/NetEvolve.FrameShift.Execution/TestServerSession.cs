@@ -207,7 +207,7 @@ internal sealed class TestServerSession : IDisposable
 
         if (first != accept)
         {
-            throw new IOException("The test host exited without connecting.");
+            throw new IOException("the test host exited without connecting.");
         }
 
         var client = await accept.ConfigureAwait(false);
@@ -264,7 +264,7 @@ internal sealed class TestServerSession : IDisposable
             else if (hasId && messageId.ValueKind == JsonValueKind.Number && messageId.GetInt32() == id)
             {
                 return message.TryGetProperty("error", out var error)
-                    ? throw new IOException($"The test host rejected '{method}': {error}")
+                    ? throw new IOException($"the test host rejected '{method}': {error}")
                     : results.ToImmutable();
             }
         }
@@ -327,7 +327,7 @@ internal sealed class TestServerSession : IDisposable
         }
         catch (JsonException exception)
         {
-            throw new IOException("The test host sent a message that is not JSON.", exception);
+            throw new IOException("the test host sent a message that is not JSON.", exception);
         }
     }
 
