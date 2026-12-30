@@ -9,7 +9,7 @@ using NetEvolve.FrameShift.Mutations;
 /// <summary>
 /// A test project on the real Microsoft.Testing.Platform, compiled on the fly: every public instance method of
 /// <c>Fixture.Suite</c> is a test, run on a new instance, so that its constructor is a fixture. Every started
-/// test is appended to a log.
+/// test is appended to a log, and every started host is counted.
 /// </summary>
 internal sealed class PlatformHostFixture : IDisposable
 {
@@ -17,6 +17,8 @@ internal sealed class PlatformHostFixture : IDisposable
     private const string HostFileName = "Host.dll";
     private const string PlatformFileName = "Microsoft.Testing.Platform.dll";
     private const string LogFileName = "tests.log.";
+    private const string HostLogFileName = "hosts.log.";
+    private const string SourceFileName = "Subject.cs";
 
     // Ids carry the path of the assembly, as those of xUnit do, so that they differ between two copies.
     private const string Framework = """
@@ -31,6 +33,8 @@ internal sealed class PlatformHostFixture : IDisposable
         using Microsoft.Testing.Platform.Extensions.Messages;
         using Microsoft.Testing.Platform.Extensions.TestFramework;
         using Microsoft.Testing.Platform.Requests;
+
+        File.AppendAllText(__HOSTS__ + Environment.ProcessId, "x");
 
         var builder = await TestApplication.CreateBuilderAsync(args);
         builder.RegisterTestFramework(_ => new Capabilities(), (_, _) => new Framework());
@@ -148,6 +152,8 @@ internal sealed class PlatformHostFixture : IDisposable
         );
         var assembly = MutantAssemblyBuilder.TryEmit(compilation).AssemblyBytes!;
         await WriteOutputAsync(directory.FullName, assembly, suite).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, SourceFileName), production)
+            .ConfigureAwait(false);
 
         var root = await tree.GetRootAsync().ConfigureAwait(false);
         var mutations = MutantGenerator
@@ -168,7 +174,7 @@ internal sealed class PlatformHostFixture : IDisposable
                 "--test-dll",
                 HostFileName,
                 "--source",
-                Path.Combine(_directory.FullName, ProductionFileName), // Only has to exist; nothing reads it here.
+                Path.Combine(_directory.FullName, SourceFileName),
                 .. extraArgs.Contains("--timeout-seconds", StringComparer.Ordinal)
                     ? extraArgs
                     : ["--timeout-seconds", "120", .. extraArgs],
@@ -192,17 +198,27 @@ internal sealed class PlatformHostFixture : IDisposable
         return tests;
     }
 
+    /// <summary>
+    /// Returns how many test host processes were started so far.
+    /// </summary>
+    public long CountHosts() => _directory.GetFiles(HostLogFileName + "*").Sum(log => log.Length);
+
     /// <inheritdoc />
     public void Dispose() => _directory.Delete(recursive: true);
 
     private static async Task WriteOutputAsync(string directory, byte[] production, string suite)
     {
         var log = SymbolDisplay.FormatLiteral(Path.Combine(directory, LogFileName), quote: true);
+        var hosts = SymbolDisplay.FormatLiteral(Path.Combine(directory, HostLogFileName), quote: true);
         var platform = Path.Combine(AppContext.BaseDirectory, PlatformFileName);
         var host = CSharpCompilation.Create(
             "Host",
             [
-                CSharpSyntaxTree.ParseText(Framework.Replace("__LOG__", log, StringComparison.Ordinal)),
+                CSharpSyntaxTree.ParseText(
+                    Framework
+                        .Replace("__LOG__", log, StringComparison.Ordinal)
+                        .Replace("__HOSTS__", hosts, StringComparison.Ordinal)
+                ),
                 CSharpSyntaxTree.ParseText(suite),
             ],
             RuntimeReferences.Default.AddRange(
