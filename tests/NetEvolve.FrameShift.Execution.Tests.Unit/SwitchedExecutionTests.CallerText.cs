@@ -14,6 +14,9 @@ public partial class SwitchedExecutionTests
     // True for the original and for the own build of every mutant, false once the lines are joined.
     private const string OnlyWithItsLineBreak = "text.Contains('\\n')";
 
+    // True for the original and for the own build of every mutant, false once the double spaces are collapsed.
+    private const string OnlyWithItsSpacing = "text.Contains(\"  \")";
+
     [Test]
     [Arguments("new Table()[a - 4]", OnlyOffTheOriginalPath)]
     [Arguments("((Table?)new Table())?[a - 4] ?? 0", OnlyOffTheOriginalPath)]
@@ -22,6 +25,14 @@ public partial class SwitchedExecutionTests
     [Arguments("new Log { { a - 4, 0 } }.Sum", OnlyOffTheOriginalPath)]
     [Arguments("new Table()[a -\n4] + a", OnlyWithItsLineBreak)]
     [Arguments("new Log { a -\n4 }.Sum + a", OnlyWithItsLineBreak)]
+    [Arguments("((Log)([a - 4])).Sum", OnlyOffTheOriginalPath)]
+    [Arguments("((Log)([a -\n4])).Sum + a", OnlyWithItsLineBreak)]
+    [Arguments("Handler.Read($\"{a - 4}\")", OnlyOffTheOriginalPath)]
+    [Arguments("Handler.Read($\"{a -\n4}\") + a", OnlyWithItsLineBreak)]
+    [Arguments("new Table()[a  -  4] + a", OnlyWithItsSpacing)]
+    [Arguments("new Log { a  -  4 }.Sum + a", OnlyWithItsSpacing)]
+    [Arguments("((Log)([a  -  4])).Sum + a", OnlyWithItsSpacing)]
+    [Arguments("Handler.Read($\"{a  -  4}\") + a", OnlyWithItsSpacing)]
     public async Task ExecuteAsync_CallCapturingSourceText_HasTheVerdictOfItsOwnBuild(string expression, string keeps)
     {
         var directory = Directory.CreateTempSubdirectory("frameshift-switched-text-");
@@ -85,6 +96,19 @@ public partial class SwitchedExecutionTests
                 Sum = {{keeps}} ? key : 999;
 
             IEnumerator IEnumerable.GetEnumerator() => throw new System.NotSupportedException();
+        }
+
+        [InterpolatedStringHandler]
+        public struct Handler
+        {
+            public int Sum;
+
+            public Handler(int literalLength, int formattedCount) => Sum = 0;
+
+            public void AppendFormatted(int key, [CallerArgumentExpression(nameof(key))] string text = "") =>
+                Sum = {{keeps}} ? key : 999;
+
+            public static int Read(Handler handler) => handler.Sum;
         }
 
         public static class Subject

@@ -65,6 +65,54 @@ public class MutationExecutionCliEquivalenceTests
         return passed ? 0 : 1;
         """;
 
+    private const string CapturedSource = """
+        namespace Fixture;
+
+        using System.Collections;
+        using System.Runtime.CompilerServices;
+
+        public sealed class Log : IEnumerable
+        {
+            public string Text = "";
+
+            public void Add(int key, [CallerArgumentExpression(nameof(key))] string text = "") => Text = text;
+
+            IEnumerator IEnumerable.GetEnumerator() => throw new System.NotSupportedException();
+        }
+
+        [InterpolatedStringHandler]
+        public struct Handler
+        {
+            public string Text;
+
+            public Handler(int literalLength, int formattedCount) => Text = "";
+
+            public void AppendFormatted(int key, [CallerArgumentExpression(nameof(key))] string text = "") =>
+                Text = text;
+        }
+
+        public static class Captured
+        {
+            private static string Read(Handler handler) => handler.Text;
+
+            public static string Initializer() => new Log { 0 + 0 }.Text;
+
+            public static string Collection() => ((Log)([0 + 0])).Text;
+
+            public static string Interpolation() => Read($"{0 + 0}");
+        }
+        """;
+
+    private const string CapturedHostSource = """
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{RunLog}", System.Guid.NewGuid().ToString("N")), "");
+
+        var passed = Fixture.Captured.Initializer() == "0 + 0"
+            && Fixture.Captured.Collection() == "0 + 0"
+            && Fixture.Captured.Interpolation() == "0 + 0";
+
+        return passed ? 0 : 1;
+        """;
+
     private const string ProductionAssemblyFileName = "Production.dll";
     private const string TestHostAssemblyFileName = "TestHost.dll";
     private const string SkippedMarker = "-> Survived (not executed: ";
@@ -207,6 +255,17 @@ public class MutationExecutionCliEquivalenceTests
             _ = await Assert.That(score.Results.Select(Describe)).IsEquivalentTo(executed.Results.Select(Describe));
             _ = await Assert.That(score.Score).IsEqualTo(executed.Score);
         }
+    }
+
+    [Test]
+    public async Task RunAsync_SameConstantCapturedAsText_HasTheVerdictOfARunThatExecutesEveryMutant()
+    {
+        using var fixture = await Fixture.CreateAsync(CapturedSource, CapturedHostSource).ConfigureAwait(false);
+
+        var (score, _) = await fixture.RunCliAsync().ConfigureAwait(false);
+        var executed = await fixture.ExecuteEveryMutantAsync().ConfigureAwait(false);
+
+        _ = await Assert.That(score.Results.Select(Describe)).IsEquivalentTo(executed.Results.Select(Describe));
     }
 
     private static string Describe(MutantExecutionResult result) =>

@@ -1,6 +1,7 @@
 namespace NetEvolve.FrameShift.Execution;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using NetEvolve.FrameShift.Equivalence;
 using NetEvolve.FrameShift.Mutations;
@@ -45,8 +46,13 @@ internal static class EquivalentMutants
             Identical or Unreachable => reason,
             // [CallerArgumentExpression] hands the source text of an argument to the callee, so an argument
             // with the same value can still be observed.
-            SameConstant when mutation.Original.FirstAncestorOrSelf<ArgumentSyntax>() is null => reason,
+            SameConstant when !mutation.Original.AncestorsAndSelf().Any(IsArgument) => reason,
             _ => null,
         };
     }
+
+    // Elements and interpolations are arguments of Add and Append calls that have no argument syntax.
+    private static bool IsArgument(SyntaxNode node) =>
+        node is ArgumentSyntax or CollectionElementSyntax or InterpolationSyntax
+        || node.Parent.IsKind(SyntaxKind.CollectionInitializerExpression);
 }
