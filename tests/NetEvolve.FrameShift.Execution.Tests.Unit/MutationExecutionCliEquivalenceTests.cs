@@ -44,6 +44,27 @@ public class MutationExecutionCliEquivalenceTests
         return passed ? 0 : 1;
         """;
 
+    private const string ConditionalSource = """
+        namespace Fixture;
+
+        public static class Choice
+        {
+            public static int Max(int a, int b) => a > b ? a : b;
+
+            public static int Pick(bool first) => !first ? 2 : 1;
+        }
+        """;
+
+    private const string ConditionalHostSource = """
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{RunLog}", System.Guid.NewGuid().ToString("N")), "");
+
+        var passed = Fixture.Choice.Max(1, 2) == 2
+            && Fixture.Choice.Max(2, 1) == 2
+            && Fixture.Choice.Pick(true) == 1;
+
+        return passed ? 0 : 1;
+        """;
+
     private const string ProductionAssemblyFileName = "Production.dll";
     private const string TestHostAssemblyFileName = "TestHost.dll";
     private const string SkippedMarker = "-> Survived (not executed: ";
@@ -149,6 +170,48 @@ public class MutationExecutionCliEquivalenceTests
         _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.BuildFailed);
     }
 
+    [Test]
+    public async Task RunAsync_IdenticalMutantsOfAConditional_AreExecutedOnceAndKeepTheirOwnReportEntry()
+    {
+        using var fixture = await Fixture.CreateAsync(ConditionalSource, ConditionalHostSource).ConfigureAwait(false);
+
+        var (score, lines) = await fixture.RunCliAsync().ConfigureAwait(false);
+        var executed = await fixture.ExecuteEveryMutantAsync().ConfigureAwait(false);
+        var runs = Directory.GetFiles(fixture.RunLog).Length;
+
+        var copies = score.Results.Count(result => result.DuplicateOf is not null);
+        var skipped = score.Results.Count(result =>
+            result.DuplicateOf is null && (result.Unchanged || result.Unreached || result.EquivalenceReason is not null)
+        );
+
+        using (Assert.Multiple())
+        {
+            // Per conditional: swapped branches and two negated conditions.
+            _ = await Assert.That(copies).IsEqualTo(4);
+            _ = await Assert
+                .That(lines.Count(line => line.Contains("(same program as ", StringComparison.Ordinal)))
+                .IsEqualTo(copies);
+            // The baseline, the run without an active mutant, one per remaining mutant, and the runs of the
+            // comparison, which executes every mutant that compiles.
+            _ = await Assert
+                .That(runs)
+                .IsEqualTo(
+                    2
+                        + score.Results.Length
+                        - score.BuildFailed
+                        - copies
+                        - skipped
+                        + executed.Results.Length
+                        - executed.BuildFailed
+                );
+            _ = await Assert.That(score.Results.Select(Describe)).IsEquivalentTo(executed.Results.Select(Describe));
+            _ = await Assert.That(score.Score).IsEqualTo(executed.Score);
+        }
+    }
+
+    private static string Describe(MutantExecutionResult result) =>
+        $"{GetLine(result)} {result.Mutation.OperatorId} {result.Verdict}";
+
     private static int GetLine(MutantExecutionResult result) =>
         result.Mutation.Location.GetLineSpan().StartLinePosition.Line;
 
@@ -183,9 +246,12 @@ public class MutationExecutionCliEquivalenceTests
 
         public string RunLog => Path.Combine(_directory.FullName, "runs");
 
-        public static async Task<Fixture> CreateAsync()
+        private string _source = ProductionSource;
+        private string _host = TestHostSource;
+
+        public static async Task<Fixture> CreateAsync(string source = ProductionSource, string host = TestHostSource)
         {
-            var fixture = new Fixture();
+            var fixture = new Fixture { _source = source, _host = host };
             await fixture.WriteAsync().ConfigureAwait(false);
 
             return fixture;
@@ -221,7 +287,7 @@ public class MutationExecutionCliEquivalenceTests
 
         public async Task<MutationScore> ExecuteEveryMutantAsync()
         {
-            var tree = CSharpSyntaxTree.ParseText(ProductionSource, path: SourcePath);
+            var tree = CSharpSyntaxTree.ParseText(_source, path: SourcePath);
             var compilation = CreateCompilation(tree);
             var mutations = MutantGenerator.CreateMutations(
                 (await tree.GetRootAsync().ConfigureAwait(false)),
@@ -247,15 +313,15 @@ public class MutationExecutionCliEquivalenceTests
         private async Task WriteAsync()
         {
             _ = Directory.CreateDirectory(RunLog);
-            await File.WriteAllTextAsync(SourcePath, ProductionSource).ConfigureAwait(false);
+            await File.WriteAllTextAsync(SourcePath, _source).ConfigureAwait(false);
 
-            var production = Emit(CreateCompilation(CSharpSyntaxTree.ParseText(ProductionSource)));
+            var production = Emit(CreateCompilation(CSharpSyntaxTree.ParseText(_source)));
             await File.WriteAllBytesAsync(Path.Combine(_directory.FullName, ProductionAssemblyFileName), production)
                 .ConfigureAwait(false);
 
             var testHost = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(TestHostAssemblyFileName),
-                [CSharpSyntaxTree.ParseText(TestHostSource.Replace("{RunLog}", RunLog, StringComparison.Ordinal))],
+                [CSharpSyntaxTree.ParseText(_host.Replace("{RunLog}", RunLog, StringComparison.Ordinal))],
                 RuntimeReferences.Default.Add(MetadataReference.CreateFromImage(production)),
                 new CSharpCompilationOptions(OutputKind.ConsoleApplication)
             );

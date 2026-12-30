@@ -187,7 +187,7 @@ internal static class SchemataEligibility
             .TakeWhile(ancestor => ancestor is ExpressionSyntax)
             .Any(ancestor => model.GetConstantValue(ancestor).HasValue);
 
-    private static bool IsInsideExpressionTree(SyntaxNode node, SemanticModel model) =>
+    internal static bool IsInsideExpressionTree(SyntaxNode node, SemanticModel model) =>
         node.Ancestors()
             .Any(ancestor =>
                 ancestor is QueryExpressionSyntax

@@ -261,6 +261,10 @@ This project uses [GitVersion](https://gitversion.net/) for automated semantic v
 - **Issues**: Report bugs or request features on [GitHub Issues](https://github.com/dailydevops/frameshift/issues)
 - **Documentation**: Read the full documentation in this repository
 
+## Further reading
+
+- [Your Tests Are Lying — Mutation Testing in .NET](https://daily-devops.net/posts/tests-are-lying/): an introduction to mutation testing
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

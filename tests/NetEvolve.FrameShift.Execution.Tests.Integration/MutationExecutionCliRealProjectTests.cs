@@ -22,7 +22,7 @@ using TUnit.Core;
 /// <see cref="System.IO.FileNotFoundException" /> inside the test host - if that version were not
 /// restored on the recompiled assembly.
 /// </remarks>
-public class MutationExecutionCliRealProjectTests
+public partial class MutationExecutionCliRealProjectTests
 {
     private const string ProductionSource = """
         namespace Fixture;

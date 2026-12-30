@@ -38,6 +38,9 @@ internal sealed class SwitchedExecution : IDisposable
     // Switched mutants whose value never differed from the original's in that run.
     private readonly HashSet<Mutation> _unchanged = new HashSet<Mutation>(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentBag<MutantSwapWorkspace> _idle = [];
+
+    // Mutants not executed because another one of their group is.
+    private int _duplicates;
     private byte[]? _assemblyBytes;
     private TestSelection? _selection;
     private int _total;
@@ -55,7 +58,14 @@ internal sealed class SwitchedExecution : IDisposable
         _mutantTimeout = mutantTimeout;
         _timings = timings;
         _equivalent = equivalent;
+        MutantArguments = options.TestArguments;
     }
+
+    /// <summary>
+    /// Gets or sets the arguments of every mutant run. Unlike the run without an active mutant, such a run may
+    /// stop at the first failing test.
+    /// </summary>
+    public ImmutableArray<string> MutantArguments { get; set; }
 
     /// <summary>
     /// Gets the number of mutants executed by switching.
@@ -65,7 +75,13 @@ internal sealed class SwitchedExecution : IDisposable
     /// <summary>
     /// Gets the number of mutants executed by a build of their own.
     /// </summary>
-    public int Rebuilt => _total - _ids.Count - _equivalent.Count - _unreached.Count - _unchanged.Count;
+    public int Rebuilt => _total - _ids.Count - _equivalent.Count - _unreached.Count - _unchanged.Count - _duplicates;
+
+    /// <summary>
+    /// Gets the indices of the mutations that are the same program, see <see cref="DuplicateMutants" />. Only
+    /// the first of each group has to be executed; its result holds for the others.
+    /// </summary>
+    public ImmutableArray<ImmutableArray<int>> Groups { get; private set; }
 
     /// <summary>
     /// Builds the schemata assembly and runs the test host against it without an active mutant. When that
@@ -138,12 +154,19 @@ internal sealed class SwitchedExecution : IDisposable
         if (failure is not null)
         {
             await output.WriteLineAsync($"Warning: {failure}; every mutant is built on its own.").ConfigureAwait(false);
-
-            return;
         }
 
-        Include(schemata, reached);
-        await SelectTestsAsync(recording, reached, output, cancellationToken).ConfigureAwait(false);
+        if (failure is null)
+        {
+            Include(schemata, reached);
+        }
+
+        Deduplicate(mutations, DuplicateMutants.Group(compilation, mutations, cancellationToken));
+
+        if (failure is null)
+        {
+            await SelectTestsAsync(recording, reached, output, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -178,7 +201,7 @@ internal sealed class SwitchedExecution : IDisposable
                     _options.TestAssemblyFileName,
                     _mutantTimeout,
                     _timings,
-                    _options.TestArguments,
+                    MutantArguments,
                     reason,
                     cancellationToken
                 )
@@ -229,7 +252,7 @@ internal sealed class SwitchedExecution : IDisposable
                 .RunAsync(
                     testAssemblyPath,
                     _mutantTimeout,
-                    _options.TestArguments,
+                    MutantArguments,
                     activeMutant: id,
                     cancellationToken: cancellationToken
                 )
@@ -353,6 +376,34 @@ internal sealed class SwitchedExecution : IDisposable
         _selection = selection;
         await output.WriteLineAsync(message).ConfigureAwait(false);
     }
+
+    // Puts the cheapest mutant of each group first and forgets how the others would have been executed.
+    private void Deduplicate(
+        ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
+        ImmutableArray<ImmutableArray<int>> groups
+    )
+    {
+        Groups =
+        [
+            .. groups.Select(group => group.OrderBy(index => Cost(mutations[index].Mutation)).ToImmutableArray()),
+        ];
+
+        foreach (var mutation in Groups.SelectMany(group => group.Skip(1)).Select(index => mutations[index].Mutation))
+        {
+            _ = _ids.Remove(mutation);
+            _ = _compiled.Remove(mutation);
+            _ = _unreached.Remove(mutation);
+            _ = _unchanged.Remove(mutation);
+            _duplicates += _equivalent.ContainsKey(mutation) ? 0 : 1;
+        }
+    }
+
+    // Already decided before equivalent, before switched, before a build of its own.
+    private int Cost(Mutation mutation) =>
+        _compiled.Contains(mutation) || _unreached.Contains(mutation) || _unchanged.Contains(mutation) ? 0
+        : _equivalent.ContainsKey(mutation) ? 1
+        : _ids.ContainsKey(mutation) ? 2
+        : 3;
 
     private MutantSwapWorkspace Rent()
     {

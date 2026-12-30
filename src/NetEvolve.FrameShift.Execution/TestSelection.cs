@@ -103,6 +103,11 @@ internal sealed class TestSelection
 
     private static string? FindObstacle(ExecutionCliOptions options)
     {
+        if (!options.SelectTests)
+        {
+            return "selection is switched off";
+        }
+
         if (!File.Exists(Path.Combine(options.TestOutputDirectory, PlatformAssemblyFileName)))
         {
             return "the test project does not use Microsoft.Testing.Platform";
