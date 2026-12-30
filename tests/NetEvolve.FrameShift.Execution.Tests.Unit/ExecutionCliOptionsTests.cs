@@ -471,4 +471,20 @@ public class ExecutionCliOptionsTests
 
     [Test]
     public async Task Usage_MatchesTheSnapshot() => await Verify(ExecutionCliOptions.Usage).ConfigureAwait(false);
+
+    [Test]
+    [Arguments("0")]
+    [Arguments("-1")]
+    [Arguments("many")]
+    public async Task TryParse_InvalidWorkers_Fails(string workers)
+    {
+        var parsed = ExecutionCliOptions.TryParse(["--workers", workers], out var options, out var error);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(parsed).IsFalse();
+            _ = await Assert.That(options).IsNull();
+            _ = await Assert.That(error).IsEqualTo($"'{workers}' is not a positive number of workers.");
+        }
+    }
 }

@@ -1,0 +1,352 @@
+namespace NetEvolve.FrameShift.Execution;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+using NetEvolve.FrameShift.Mutations;
+using NetEvolve.FrameShift.Mutations.Operators;
+
+/// <summary>
+/// Decides whether a mutant can be switched at run time and still behave exactly like its own build.
+/// </summary>
+/// <remarks>
+/// The preferred error is exclusion: an excluded mutant only costs a build of its own, a wrongly included one
+/// can report a wrong verdict.
+/// </remarks>
+internal static class SchemataEligibility
+{
+    private const string MutantAnnotation = "FrameShiftSchemataTarget";
+
+    /// <summary>
+    /// Returns the candidate of <paramref name="mutant" />, or <see langword="null" /> when it has to be excluded.
+    /// </summary>
+    public static SchemataCandidate? TryCreate(
+        Compilation compilation,
+        SchemataMutant mutant,
+        CancellationToken cancellationToken
+    )
+    {
+        var original = mutant.Mutation.Original;
+        var target = FindTarget(original);
+
+        if (
+            target is null
+            || ConstantContext.IsRequired(original)
+            || !compilation.ContainsSyntaxTree(mutant.Tree)
+            || !mutant.Tree.GetRoot(cancellationToken).Contains(original)
+        )
+        {
+            return null;
+        }
+
+        var model = compilation.GetSemanticModel(mutant.Tree);
+
+        if (IsUnsafeToDuplicate(target, model))
+        {
+            return null;
+        }
+
+        var replacement = ReferenceEquals(target, original)
+            ? mutant.Mutation.Replacement.WithTriviaFrom(original)
+            : target.ReplaceNode(original, mutant.Mutation.Replacement.WithTriviaFrom(original));
+
+        // Line numbers are observable through [CallerLineNumber], so the copy must not add any line.
+        replacement = replacement.ReplaceTrivia(replacement.DescendantTrivia(), (_, _) => SyntaxFactory.Space);
+
+        if (replacement.DescendantTokens().Any(token => token.Text.Contains('\n', StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        return Bind(compilation, model, mutant, target, replacement, cancellationToken);
+    }
+
+    /// <summary>
+    /// The node the switch goes around: the mutated node itself, the call owning a mutated argument or element
+    /// list, or the whole statement when the expression is one.
+    /// </summary>
+    private static SyntaxNode? FindTarget(SyntaxNode original)
+    {
+        var node = original;
+
+        while (node is ArgumentListSyntax or InitializerExpressionSyntax)
+        {
+            node = node.Parent;
+        }
+
+        if (node is ExpressionSyntax && node.Parent is ExpressionStatementSyntax statement)
+        {
+            return statement;
+        }
+
+        return node is ExpressionSyntax or StatementSyntax ? node : null;
+    }
+
+    private static bool IsUnsafeToDuplicate(SyntaxNode target, SemanticModel model) =>
+        target.ContainsDirectives
+        // A second copy of a declared variable does not compile, and wrapping loses definite assignment.
+        || target.DescendantNodesAndSelf().Any(node => node is SingleVariableDesignationSyntax)
+        || IsInsideExpressionTree(target, model)
+        || ObservesSourceText(target, model)
+        || NeedsVariable(target, model)
+        || (target is ExpressionSyntax expression && IsUnsafeToWrap(expression, model));
+
+    private static bool IsUnsafeToWrap(ExpressionSyntax target, SemanticModel model)
+    {
+        var parent = target.Parent;
+
+        // Positions that need the variable itself; a conditional expression only yields its value.
+        if (
+            parent is RefExpressionSyntax
+            || (parent is AssignmentExpressionSyntax assignment && assignment.Left == target)
+            || (parent is ArgumentSyntax argument && !argument.RefKindKeyword.IsKind(SyntaxKind.None))
+            || model.GetSymbolInfo(target).Symbol is IMethodSymbol { ReturnsByRef: true }
+            || model.GetSymbolInfo(target).Symbol is IMethodSymbol { ReturnsByRefReadonly: true }
+        )
+        {
+            return true;
+        }
+
+        if (target.DescendantNodesAndSelf().Any(IsBoundElsewhere) || HasConstantAncestor(target, model))
+        {
+            return true;
+        }
+
+        // A constant condition decides reachability; the switched expression is no constant anymore.
+        return model.GetConstantValue(target) is { HasValue: true, Value: bool }
+            && SkipParentheses(target).Parent
+                is IfStatementSyntax
+                    or WhileStatementSyntax
+                    or DoStatementSyntax
+                    or ForStatementSyntax;
+    }
+
+    /// <summary>
+    /// Where an expression is a variable, its own build uses that variable, while the switch only yields a copy.
+    /// That is observable for every struct that can change itself, and for arguments passed by reference without
+    /// a keyword.
+    /// </summary>
+    private static bool NeedsVariable(SyntaxNode target, SemanticModel model)
+    {
+        if (target is not ExpressionSyntax expression)
+        {
+            return false;
+        }
+
+        if (
+            SkipParentheses(expression).Parent is ArgumentSyntax argument
+            && model.GetOperation(argument) is IArgumentOperation { Parameter.RefKind: not RefKind.None }
+        )
+        {
+            return true;
+        }
+
+        return MayBeMutable(model.GetTypeInfo(expression).Type);
+    }
+
+    private static bool MayBeMutable(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+
+        return type
+            is {
+                IsReferenceType: false,
+                IsReadOnly: false,
+                TypeKind: not TypeKind.Enum,
+                SpecialType: SpecialType.None,
+            };
+    }
+
+    private static SyntaxNode SkipParentheses(SyntaxNode node)
+    {
+        while (node.Parent is ParenthesizedExpressionSyntax parent)
+        {
+            node = parent;
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// An <c>out</c> argument, or a <c>.Member</c> whose receiver stands in front of a <c>?.</c> outside the node.
+    /// </summary>
+    private static bool IsBoundElsewhere(SyntaxNode node) =>
+        node switch
+        {
+            ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword),
+            MemberBindingExpressionSyntax or ElementBindingExpressionSyntax => true,
+            _ => false,
+        };
+
+    private static bool HasConstantAncestor(SyntaxNode node, SemanticModel model) =>
+        node.Ancestors()
+            .TakeWhile(ancestor => ancestor is ExpressionSyntax)
+            .Any(ancestor => model.GetConstantValue(ancestor).HasValue);
+
+    internal static bool IsInsideExpressionTree(SyntaxNode node, SemanticModel model) =>
+        node.Ancestors()
+            .Any(ancestor =>
+                ancestor is QueryExpressionSyntax
+                || (
+                    ancestor is AnonymousFunctionExpressionSyntax
+                    && IsExpressionType(model.GetTypeInfo(ancestor).ConvertedType)
+                )
+            );
+
+    private static bool IsExpressionType(ITypeSymbol? type)
+    {
+        for (; type is not null; type = type.BaseType)
+        {
+            if (string.Equals(type.ToDisplayString(), "System.Linq.Expressions.Expression", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// <c>[CallerArgumentExpression]</c> makes the source text of an argument or receiver observable, which a
+    /// switch inside it changes. The copy of a mutant also joins its lines, which changes that text and the line
+    /// <c>[CallerLineNumber]</c> reports.
+    /// </summary>
+    private static bool ObservesSourceText(SyntaxNode target, SemanticModel model)
+    {
+        var enclosing = target
+            .Ancestors()
+            .Select(ancestor => ancestor is ArgumentSyntax ? ancestor.Parent?.Parent : ancestor)
+            .Where(call =>
+                call
+                    is InvocationExpressionSyntax
+                        or BaseObjectCreationExpressionSyntax
+                        or ConstructorInitializerSyntax
+                        or PrimaryConstructorBaseTypeSyntax
+            );
+
+        if (enclosing.Any(call => HasCallerParameter(call!, model, "CallerArgumentExpressionAttribute")))
+        {
+            return true;
+        }
+
+        return target.ToString().Contains('\n', StringComparison.Ordinal)
+            && target
+                .DescendantNodesAndSelf()
+                .Any(node =>
+                    node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax
+                    && (
+                        HasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
+                        || HasCallerParameter(node, model, "CallerLineNumberAttribute")
+                    )
+                );
+    }
+
+    private static bool HasCallerParameter(SyntaxNode call, SemanticModel model, string attributeName) =>
+        model.GetSymbolInfo(call).Symbol is IMethodSymbol method
+        // An extension method called on its receiver hides the parameter that captures the receiver.
+        && (method.ReducedFrom ?? method).Parameters.Any(parameter =>
+            parameter
+                .GetAttributes()
+                .Any(attribute =>
+                    string.Equals(attribute.AttributeClass?.Name, attributeName, StringComparison.Ordinal)
+                )
+        );
+
+    /// <summary>
+    /// Binds the mutant on its own, exactly as its own build would: it has to compile, and an expression has to
+    /// keep its types, so that the cast in the switch changes nothing and every surrounding member still binds
+    /// the same way.
+    /// </summary>
+    private static SchemataCandidate? Bind(
+        Compilation compilation,
+        SemanticModel model,
+        SchemataMutant mutant,
+        SyntaxNode target,
+        SyntaxNode replacement,
+        CancellationToken cancellationToken
+    )
+    {
+        var root = mutant.Tree.GetRoot(cancellationToken);
+        var marker = new SyntaxAnnotation(MutantAnnotation);
+        var tree = mutant.Tree.WithRootAndOptions(
+            root.ReplaceNode(target, replacement.WithAdditionalAnnotations(marker)),
+            mutant.Tree.Options
+        );
+        var mutatedModel = compilation.ReplaceSyntaxTree(mutant.Tree, tree).GetSemanticModel(tree);
+
+        // ponytail: binds the whole tree once per mutant; cache per member if large files make this slow.
+        if (mutatedModel.GetDiagnostics(cancellationToken: cancellationToken).Any(IsError))
+        {
+            return null;
+        }
+
+        if (target is not ExpressionSyntax expression)
+        {
+            return new SchemataCandidate(mutant, target, replacement, TypeName: null);
+        }
+
+        var mutated = tree.GetRoot(cancellationToken).GetAnnotatedNodes(marker).OfType<ExpressionSyntax>().First();
+        var typeName = GetCommonTypeName(model, expression, mutatedModel, mutated);
+
+        if (typeName is null)
+        {
+            return null;
+        }
+
+        var observes =
+            ValueObservation.IsObservable(model, expression) && ValueObservation.IsObservable(mutatedModel, mutated);
+
+        return new SchemataCandidate(mutant with { ObservesValue = observes }, target, replacement, typeName);
+    }
+
+    private static bool IsError(Diagnostic diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error;
+
+    private static string? GetCommonTypeName(
+        SemanticModel model,
+        ExpressionSyntax original,
+        SemanticModel mutatedModel,
+        ExpressionSyntax mutated
+    )
+    {
+        var before = model.GetTypeInfo(original);
+        var after = mutatedModel.GetTypeInfo(mutated);
+
+        if (!IsNameable(before.Type) || !IsNameable(before.ConvertedType) || HasConstantAncestor(mutated, mutatedModel))
+        {
+            return null;
+        }
+
+        var type = Name(before.Type);
+        var converted = Name(before.ConvertedType);
+
+        if (!string.Equals(type, Name(after.Type), StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (!string.Equals(converted, Name(after.ConvertedType), StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // A constant converts to types its non-constant switch cannot, e.g. 0 to an enum or 3 to byte.
+        var isConstant = model.GetConstantValue(original).HasValue || mutatedModel.GetConstantValue(mutated).HasValue;
+
+        return isConstant && !string.Equals(type, converted, StringComparison.Ordinal) ? null : type;
+    }
+
+    private static bool IsNameable(ITypeSymbol? type) =>
+        type
+            is {
+                SpecialType: not SpecialType.System_Void,
+                TypeKind: not (TypeKind.Error or TypeKind.Dynamic or TypeKind.Pointer or TypeKind.FunctionPointer),
+                IsRefLikeType: false,
+                IsAnonymousType: false,
+            };
+
+    private static string? Name(ITypeSymbol? type) => type?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+}

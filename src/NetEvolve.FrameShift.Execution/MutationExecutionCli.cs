@@ -11,9 +11,8 @@ using NetEvolve.FrameShift.Mutations;
 
 /// <summary>
 /// The runnable core of the execution CLI: recompile the given production source files, generate every
-/// candidate mutation of them, and run each one through
-/// <see cref="MutationExecutionEngine.ExecuteViaTestHostAsync" /> against the given, already-built test
-/// project.
+/// candidate mutation of them, and run each one through <see cref="SwitchedExecution" /> against the given,
+/// already-built test project.
 /// </summary>
 /// <remarks>
 /// The production compilation is deliberately built fresh from source here, referencing every other
@@ -54,7 +53,10 @@ internal static class MutationExecutionCli
         var (compilation, sourceTrees) = CreateCompilation(options);
         var baselineStart = Stopwatch.GetTimestamp();
 
-        if (!await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false))
+        if (
+            await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false)
+            is not { } baselineAssembly
+        )
         {
             return null;
         }
@@ -62,15 +64,27 @@ internal static class MutationExecutionCli
         var baselineDuration = Stopwatch.GetElapsedTime(baselineStart);
         var mutations = CreateMutations(compilation, sourceTrees);
 
-        await output
-            .WriteLineAsync(
-                $"Found {mutations.Length} candidate mutation(s) across {options.SourceFilePaths.Length} file(s)."
-            )
+        var mutantTimeout = DeriveMutantTimeout(options.Timeout, baselineDuration);
+        await ReportPlanAsync(output, mutations.Length, options.SourceFilePaths.Length, mutantTimeout)
             .ConfigureAwait(false);
+
+        using var failFast = await FailFast
+            .DetectAsync(baselineAssembly, options, cancellationToken)
+            .ConfigureAwait(false);
+        await output.WriteLineAsync(failFast.Message).ConfigureAwait(false);
 
         var timings = new PhaseTimings();
         var mutantsStart = Stopwatch.GetTimestamp();
-        var results = await ExecuteMutantsAsync(compilation, mutations, options, output, timings, cancellationToken)
+        var results = await ExecuteMutantsAsync(
+                compilation,
+                mutations,
+                options,
+                mutantTimeout,
+                failFast.Arguments,
+                output,
+                timings,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         var mutantsDuration = Stopwatch.GetElapsedTime(mutantsStart);
@@ -89,42 +103,87 @@ internal static class MutationExecutionCli
         return score;
     }
 
+    private static Task ReportPlanAsync(TextWriter output, int mutations, int files, TimeSpan mutantTimeout) =>
+        output.WriteLineAsync(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"""
+                Found {mutations} candidate mutation(s) across {files} file(s).
+                Timeout per mutant: {mutantTimeout.TotalSeconds:F2} s
+                """
+            )
+        );
+
     private static async Task<ImmutableArray<MutantExecutionResult>> ExecuteMutantsAsync(
-        Compilation compilation,
+        CSharpCompilation compilation,
         ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> mutations,
         ExecutionCliOptions options,
+        TimeSpan mutantTimeout,
+        ImmutableArray<string> mutantArguments,
         TextWriter output,
         PhaseTimings timings,
         CancellationToken cancellationToken
     )
     {
-        var results = ImmutableArray.CreateBuilder<MutantExecutionResult>(mutations.Length);
+        var results = new MutantExecutionResult[mutations.Length];
+        using var outputLock = new SemaphoreSlim(1, 1);
+        using var execution = await SwitchedExecution
+            .PrepareAsync(compilation, mutations, options, mutantTimeout, output, timings, cancellationToken)
+            .ConfigureAwait(false);
+        execution.MutantArguments = mutantArguments;
+        var copied = mutations.Length - execution.Groups.Length;
+        await output
+            .WriteLineAsync(
+                $"{execution.Switched} mutant(s) run by switching, "
+                    + $"{execution.Rebuilt} by a build of their own."
+                    + (copied > 0 ? $" {copied} take the verdict of an identical mutant." : null)
+            )
+            .ConfigureAwait(false);
 
-        for (var index = 0; index < mutations.Length; index++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
+        await Parallel
+            .ForEachAsync(
+                execution.Groups,
+                new ParallelOptions { MaxDegreeOfParallelism = options.Workers, CancellationToken = cancellationToken },
+                async (group, token) =>
+                {
+                    var (first, firstTree) = mutations[group[0]];
+                    var executed = await execution.ExecuteAsync(first, firstTree, token).ConfigureAwait(false);
 
-            var (mutation, tree) = mutations[index];
-            var result = await MutationExecutionEngine
-                .ExecuteViaTestHostAsync(
-                    compilation,
-                    mutation,
-                    tree,
-                    options.TestOutputDirectory,
-                    options.ProductionAssemblyFileName,
-                    options.TestAssemblyFileName,
-                    options.Timeout,
-                    timings,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+                    foreach (var index in group)
+                    {
+                        var (mutation, tree) = mutations[index];
+                        var result = index == group[0] ? executed : executed.CopyTo(mutation);
 
-            results.Add(result);
+                        results[index] = result;
 
-            await ReportResultAsync(output, index, mutations.Length, mutation, tree, result).ConfigureAwait(false);
-        }
+                        await outputLock.WaitAsync(token).ConfigureAwait(false);
 
-        return results.ToImmutable();
+                        try
+                        {
+                            await ReportResultAsync(output, index, mutations.Length, mutation, tree, result)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            _ = outputLock.Release();
+                        }
+                    }
+                }
+            )
+            .ConfigureAwait(false);
+
+        return [.. results];
+    }
+
+    /// <summary>
+    /// Returns how long one mutant may run: 10 seconds plus five times the baseline, so that an endless loop
+    /// does not block a worker on a fast suite. <paramref name="configuredTimeout" /> is the upper limit.
+    /// </summary>
+    internal static TimeSpan DeriveMutantTimeout(TimeSpan configuredTimeout, TimeSpan baselineDuration)
+    {
+        var derived = TimeSpan.FromSeconds(10) + (5 * baselineDuration);
+
+        return derived < configuredTimeout ? derived : configuredTimeout;
     }
 
     /// <summary>
@@ -132,7 +191,8 @@ internal static class MutationExecutionCli
     /// every mutant would be reported as killed. The recompiled assembly is used on purpose: the original
     /// one would not reveal that the rebuild from source differs from it.
     /// </summary>
-    private static async Task<bool> VerifyBaselineAsync(
+    /// <returns>The assembly the baseline passed with, or <see langword="null" />.</returns>
+    private static async Task<byte[]?> VerifyBaselineAsync(
         Compilation compilation,
         ExecutionCliOptions options,
         TextWriter output,
@@ -152,7 +212,7 @@ internal static class MutationExecutionCli
                 )
                 .ConfigureAwait(false);
 
-            return false;
+            return null;
         }
 
         var runResult = await MutationExecutionEngine
@@ -162,13 +222,14 @@ internal static class MutationExecutionCli
                 options.ProductionAssemblyFileName,
                 options.TestAssemblyFileName,
                 options.Timeout,
+                testArguments: options.TestArguments,
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
 
         if (runResult.ExitCode == 0)
         {
-            return true;
+            return emitResult.AssemblyBytes;
         }
 
         var reason = runResult.TimedOut
@@ -183,7 +244,7 @@ internal static class MutationExecutionCli
             )
             .ConfigureAwait(false);
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -267,18 +328,22 @@ internal static class MutationExecutionCli
         MutantExecutionResult result
     )
     {
-        await output
-            .WriteLineAsync(
-                $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}"
-            )
-            .ConfigureAwait(false);
+        var notExecuted =
+            result.DuplicateOf is { } original ? $" (same program as '{original.DisplayName}', not executed again)"
+            : result.Unreached ? " (not executed by any test)"
+            : result.Unchanged ? " (never changed a value)"
+            : result.EquivalenceReason is { } reason ? $" (not executed: {reason})"
+            : null;
+        var block =
+            $"[{index + 1}/{total}] {DescribeLocation(mutation, tree)} '{mutation.DisplayName}' -> {result.Verdict}{notExecuted}";
 
         if (result.Diagnostics is { Length: > 0 })
         {
-            await output
-                .WriteLineAsync("    " + result.Diagnostics.Replace("\n", "\n    ", StringComparison.Ordinal))
-                .ConfigureAwait(false);
+            block +=
+                Environment.NewLine + "    " + result.Diagnostics.Replace("\n", "\n    ", StringComparison.Ordinal);
         }
+
+        await output.WriteLineAsync(block).ConfigureAwait(false);
     }
 
     private static async Task ReportScoreAsync(TextWriter output, MutationScore score)
@@ -308,7 +373,7 @@ internal static class MutationExecutionCli
                 $"""
                 Baseline duration: {baselineDuration.TotalSeconds:F2} s
                 Total duration: {totalDuration.TotalSeconds:F2} s
-                Mutants per second: {mutantsPerSecond:F2}
+                Mutants per second: {mutantsPerSecond:F3}
                 Emit, accumulated over all mutants: {timings.Emit.TotalSeconds:F2} s
                 Workspace preparation, accumulated over all mutants: {timings.Workspace.TotalSeconds:F2} s
                 Test host, accumulated over all mutants: {timings.TestHost.TotalSeconds:F2} s

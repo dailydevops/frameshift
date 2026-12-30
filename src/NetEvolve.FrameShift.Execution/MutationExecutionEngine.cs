@@ -137,6 +137,11 @@ internal static class MutationExecutionEngine
     /// The time to wait for the test host before it is killed and the mutant is reported as timed out.
     /// </param>
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
+    /// <param name="testArguments">Arguments appended to the test host command line.</param>
+    /// <param name="equivalenceReason">
+    /// Why the mutant cannot change behaviour, when that is proven. It is then reported as survived without
+    /// a test host run, provided it compiles.
+    /// </param>
     /// <param name="cancellationToken">A token observed while building the mutant and running the host.</param>
     /// <returns>The execution-based result of the mutant.</returns>
     public static async Task<MutantExecutionResult> ExecuteViaTestHostAsync(
@@ -148,13 +153,15 @@ internal static class MutationExecutionEngine
         string testAssemblyFileName,
         TimeSpan timeout,
         PhaseTimings? timings = null,
+        ImmutableArray<string> testArguments = default,
+        string? equivalenceReason = null,
         CancellationToken cancellationToken = default
     )
     {
         var emitStart = Stopwatch.GetTimestamp();
         var emitResult = MutantAssemblyBuilder.TryEmit(compilation, mutation, originalTree, cancellationToken);
 
-        timings?.Emit += Stopwatch.GetElapsedTime(emitStart);
+        timings?.AddEmit(Stopwatch.GetElapsedTime(emitStart));
 
         if (!emitResult.Success)
         {
@@ -166,6 +173,14 @@ internal static class MutationExecutionEngine
             );
         }
 
+        if (equivalenceReason is not null)
+        {
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            {
+                EquivalenceReason = equivalenceReason,
+            };
+        }
+
         var runResult = await RunTestHostAsync(
                 emitResult.AssemblyBytes!,
                 testOutputDirectory,
@@ -173,7 +188,8 @@ internal static class MutationExecutionEngine
                 testAssemblyFileName,
                 timeout,
                 timings,
-                cancellationToken
+                testArguments,
+                cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
 
@@ -190,7 +206,9 @@ internal static class MutationExecutionEngine
     /// <param name="testAssemblyFileName">The file name of the test assembly inside it.</param>
     /// <param name="timeout">The time to wait for the test host before it is killed.</param>
     /// <param name="timings">Collects the time spent in each phase, when given.</param>
+    /// <param name="testArguments">Arguments appended to the test host command line.</param>
     /// <param name="cancellationToken">A token observed while running the host.</param>
+    /// <param name="activeMutant">The mutant to activate, see <see cref="ProcessTestHostRunner.RunAsync" />.</param>
     /// <returns>The outcome of the run.</returns>
     public static async Task<TestHostRunResult> RunTestHostAsync(
         byte[] assemblyBytes,
@@ -199,6 +217,8 @@ internal static class MutationExecutionEngine
         string testAssemblyFileName,
         TimeSpan timeout,
         PhaseTimings? timings = null,
+        ImmutableArray<string> testArguments = default,
+        int? activeMutant = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -211,7 +231,7 @@ internal static class MutationExecutionEngine
             var testAssemblyPath = Path.Combine(workspace.Directory, testAssemblyFileName);
 
             return await ProcessTestHostRunner
-                .RunAsync(testAssemblyPath, timeout, cancellationToken)
+                .RunAsync(testAssemblyPath, timeout, testArguments, activeMutant, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -219,12 +239,10 @@ internal static class MutationExecutionEngine
             var cleanupStart = Stopwatch.GetTimestamp();
             workspace.Dispose();
 
-            if (timings is not null)
-            {
-                timings.TestHost += Stopwatch.GetElapsedTime(hostStart, cleanupStart);
-                timings.Workspace +=
-                    Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart);
-            }
+            timings?.AddTestHost(Stopwatch.GetElapsedTime(hostStart, cleanupStart));
+            timings?.AddWorkspace(
+                Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart)
+            );
         }
     }
 
@@ -304,7 +322,7 @@ internal static class MutationExecutionEngine
     /// survived; anything else means a test noticed it, so it was killed; and a timeout is its own
     /// verdict, because a hung host answers neither question.
     /// </summary>
-    private static MutantExecutionResult Classify(Mutation mutation, TestHostRunResult runResult)
+    internal static MutantExecutionResult Classify(Mutation mutation, TestHostRunResult runResult)
     {
         if (runResult.TimedOut)
         {

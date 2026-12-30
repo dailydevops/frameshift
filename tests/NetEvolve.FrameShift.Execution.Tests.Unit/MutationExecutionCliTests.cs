@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.CSharp;
 /// <see cref="MutationExecutionCli" /> itself performs - recompiling the source, generating mutations,
 /// running each through the real test host subprocess, and reporting progress and the final score.
 /// </summary>
-public class MutationExecutionCliTests
+public partial class MutationExecutionCliTests
 {
     private const string GitHubStepSummaryConstraintKey = nameof(MutationExecutionCliTests) + ".GITHUB_STEP_SUMMARY";
 
@@ -374,6 +374,272 @@ public class MutationExecutionCliTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_CancelledWhileTestHostsRun_ThrowsAndLeavesNoneRunning()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-cancel-running-");
+        var processIds = directory.CreateSubdirectory("pids");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+
+            await PrepareTestOutputAsync(directory.FullName, HangingHost(processIds.FullName)).ConfigureAwait(false);
+
+            using var cancellationSource = new CancellationTokenSource();
+            using var output = new StringWriter();
+            var options = ParseOptions(directory.FullName, sourcePath);
+
+#pragma warning disable CA2025 // The run is awaited below, before anything it uses is disposed
+            var run = MutationExecutionCli.RunAsync(options, output, cancellationSource.Token);
+#pragma warning restore CA2025
+
+            while (processIds.GetFiles().Length == 0 && !run.IsCompleted)
+            {
+                await Task.Delay(50).ConfigureAwait(false);
+            }
+
+            await cancellationSource.CancelAsync().ConfigureAwait(false);
+
+            var cancelled = false;
+
+            try
+            {
+                _ = await run.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(cancelled).IsTrue();
+                _ = await Assert.That(RunningProcessIds(processIds)).IsEmpty();
+            }
+        }
+        finally
+        {
+            foreach (var id in RunningProcessIds(processIds))
+            {
+                using var leftover = System.Diagnostics.Process.GetProcessById(id);
+                leftover.Kill(entireProcessTree: true);
+            }
+
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A test host that is green for the baseline and hangs for every mutant that changes the sum, after
+    /// recording its process id.
+    /// </summary>
+    private static string HangingHost(string processIdDirectory) => $$"""
+        if (new Fixture.Calculator().Add(2, 3) == 5) return 0;
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{{processIdDirectory}}", System.Environment.ProcessId.ToString()), "");
+        System.Threading.Thread.Sleep(-1);
+        return 1;
+        """;
+
+    private static ExecutionCliOptions ParseOptions(string testOutputDirectory, string sourcePath) =>
+        ExecutionCliOptions.TryParse(
+            [
+                "--test-output",
+                testOutputDirectory,
+                "--production-dll",
+                ProductionAssemblyFileName,
+                "--test-dll",
+                TestHostAssemblyFileName,
+                "--source",
+                sourcePath,
+            ],
+            out var options,
+            out var error
+        )
+            ? options
+            : throw new InvalidOperationException($"Fixture options failed to parse: {error}");
+
+    private static List<int> RunningProcessIds(DirectoryInfo processIds) =>
+        [.. processIds.GetFiles().Select(file => int.Parse(file.Name, CultureInfo.InvariantCulture)).Where(IsRunning)];
+
+    private static bool IsRunning(int processId)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(processId);
+
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_OneAndFourWorkers_ReportTheSameVerdictsInTheSameOrderAsWholeBlocks()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-workers-");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+
+            // Two output lines per mutant, so that an interleaved progress block would show.
+            const string noisyHost = """
+                System.Console.WriteLine("first");
+                System.Console.WriteLine("second");
+                return new Fixture.Calculator().Add(2, 3) == 5 ? 0 : 1;
+                """;
+            await PrepareTestOutputAsync(directory.FullName, noisyHost).ConfigureAwait(false);
+
+            var reports = new List<string>();
+            var blocks = new List<string[]>();
+
+            foreach (var workers in new[] { "1", "4" })
+            {
+                var reportPath = Path.Combine(directory.FullName, $"report-{workers}.md");
+                var (_, output) = await RunWithReportOptionsAsync(
+                        directory.FullName,
+                        sourcePath,
+                        "--workers",
+                        workers,
+                        "--report-format",
+                        "markdown",
+                        "--report-path",
+                        reportPath
+                    )
+                    .ConfigureAwait(false);
+
+                reports.Add(await File.ReadAllTextAsync(reportPath).ConfigureAwait(false));
+                blocks.Add([
+                    .. System
+                        .Text.RegularExpressions.Regex.Matches(
+                            output.ReplaceLineEndings("\n"),
+                            @"^\[\d+/\d+\].*(\n    .*)*",
+                            System.Text.RegularExpressions.RegexOptions.Multiline
+                                | System.Text.RegularExpressions.RegexOptions.ExplicitCapture,
+                            TimeSpan.FromSeconds(1)
+                        )
+                        .Select(match => match.Value.TrimEnd())
+                        .Order(StringComparer.Ordinal),
+                ]);
+            }
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(reports[1]).IsEqualTo(reports[0]);
+                _ = await Assert.That(blocks[0]).IsNotEmpty();
+                _ = await Assert.That(string.Join('\n', blocks[1])).IsEqualTo(string.Join('\n', blocks[0]));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_TestArguments_ReachTheBaselineAndEveryMutantUnchanged()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-test-args-");
+        var invocations = directory.CreateSubdirectory("invocations");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+
+            var recordingHost = $$"""
+                System.IO.File.WriteAllLines(System.IO.Path.Combine(@"{{invocations.FullName}}", System.Guid.NewGuid().ToString()), args);
+                return 0;
+                """;
+            await PrepareTestOutputAsync(directory.FullName, recordingHost).ConfigureAwait(false);
+
+            string[] expected = ["--filter", "a value with \"quotes\" and spaces", "--source", ""];
+            var (score, _) = await RunWithReportOptionsAsync(
+                    directory.FullName,
+                    sourcePath,
+                    [.. expected.SelectMany(value => new[] { "--test-arg", value })]
+                )
+                .ConfigureAwait(false);
+
+            var recorded = invocations.GetFiles().Select(file => File.ReadAllLines(file.FullName)).ToList();
+
+            using (Assert.Multiple())
+            {
+                // Every mutant survives; the two other runs are the baseline and the one without an active mutant.
+                _ = await Assert.That(recorded.Count).IsEqualTo(score.Survived + 2);
+
+                foreach (var arguments in recorded)
+                {
+                    _ = await Assert.That(string.Join('|', arguments)).IsEqualTo(string.Join('|', expected));
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_EndlessLoopMutantOnAFastSuite_EndsWellBeforeTheConfiguredTimeout()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-derived-timeout-");
+        var processIds = directory.CreateSubdirectory("pids");
+
+        try
+        {
+            var sourcePath = Path.Combine(directory.FullName, "Calculator.cs");
+            await File.WriteAllTextAsync(sourcePath, ProductionSource).ConfigureAwait(false);
+            await PrepareTestOutputAsync(directory.FullName, HangingHost(processIds.FullName)).ConfigureAwait(false);
+
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var (score, output) = await RunWithReportOptionsAsync(
+                    directory.FullName,
+                    sourcePath,
+                    "--timeout-seconds",
+                    "600"
+                )
+                .ConfigureAwait(false);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(score.TimedOut).IsGreaterThan(0);
+                _ = await Assert
+                    .That(System.Diagnostics.Stopwatch.GetElapsedTime(start))
+                    .IsLessThan(TimeSpan.FromSeconds(300));
+                _ = await Assert.That(output).Contains("Timeout per mutant: ");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(60, 1, 15)]
+    [Arguments(60, 10, 60)]
+    [Arguments(600, 10, 60)]
+    [Arguments(5, 1, 5)]
+    public async Task DeriveMutantTimeout_IsTenSecondsPlusFiveBaselines_CappedByTheConfiguredTimeout(
+        int configuredSeconds,
+        int baselineSeconds,
+        int expectedSeconds
+    )
+    {
+        var timeout = MutationExecutionCli.DeriveMutantTimeout(
+            TimeSpan.FromSeconds(configuredSeconds),
+            TimeSpan.FromSeconds(baselineSeconds)
+        );
+
+        _ = await Assert.That(timeout).IsEqualTo(TimeSpan.FromSeconds(expectedSeconds));
+    }
+
     private static async Task<(MutationScore Score, string Output)> RunWithReportOptionsAsync(
         string testOutputDirectory,
         string sourcePath,
@@ -409,9 +675,13 @@ public class MutationExecutionCliTests
         return (score!, output.ToString());
     }
 
-    private static async Task PrepareTestOutputAsync(string testOutputDirectory)
+    private static async Task PrepareTestOutputAsync(
+        string testOutputDirectory,
+        string testHostSource = TestHostSource,
+        string productionSource = ProductionSource
+    )
     {
-        var productionTree = CSharpSyntaxTree.ParseText(ProductionSource, path: "Production.cs");
+        var productionTree = CSharpSyntaxTree.ParseText(productionSource, path: "Production.cs");
         var productionCompilation = CSharpCompilation.Create(
             Path.GetFileNameWithoutExtension(ProductionAssemblyFileName),
             [productionTree],
@@ -423,7 +693,7 @@ public class MutationExecutionCliTests
         await File.WriteAllBytesAsync(Path.Combine(testOutputDirectory, ProductionAssemblyFileName), productionBytes)
             .ConfigureAwait(false);
 
-        var testHostTree = CSharpSyntaxTree.ParseText(TestHostSource, path: "Program.cs");
+        var testHostTree = CSharpSyntaxTree.ParseText(testHostSource, path: "Program.cs");
         var testHostReferences = RuntimeReferences.Default.Add(MetadataReference.CreateFromImage(productionBytes));
         var testHostCompilation = CSharpCompilation.Create(
             Path.GetFileNameWithoutExtension(TestHostAssemblyFileName),
