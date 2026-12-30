@@ -213,7 +213,8 @@ internal static class SchemataEligibility
     /// <summary>
     /// <c>[CallerArgumentExpression]</c> makes the source text of an argument or receiver observable, which a
     /// switch inside it changes. The copy of a mutant also joins its lines, which changes that text and the line
-    /// <c>[CallerLineNumber]</c> reports.
+    /// <c>[CallerLineNumber]</c> reports. Indexers and the <c>Add</c> methods of collection initializers take
+    /// such parameters too.
     /// </summary>
     private static bool ObservesSourceText(SyntaxNode target, SemanticModel model)
     {
@@ -226,9 +227,18 @@ internal static class SchemataEligibility
                         or BaseObjectCreationExpressionSyntax
                         or ConstructorInitializerSyntax
                         or PrimaryConstructorBaseTypeSyntax
+                        or ElementAccessExpressionSyntax
+                        or ElementBindingExpressionSyntax
+                        or ImplicitElementAccessSyntax
             );
 
-        if (enclosing.Any(call => HasCallerParameter(call!, model, "CallerArgumentExpressionAttribute")))
+        // An element of a collection initializer is itself the argument of its Add call.
+        if (
+            enclosing.Any(call => HasCallerParameter(call!, model, "CallerArgumentExpressionAttribute"))
+            || target
+                .AncestorsAndSelf()
+                .Any(node => AddHasCallerParameter(node, model, "CallerArgumentExpressionAttribute"))
+        )
         {
             return true;
         }
@@ -237,18 +247,41 @@ internal static class SchemataEligibility
             && target
                 .DescendantNodesAndSelf()
                 .Any(node =>
-                    node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax
-                    && (
-                        HasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
-                        || HasCallerParameter(node, model, "CallerLineNumberAttribute")
+                    (
+                        node
+                            is InvocationExpressionSyntax
+                                or BaseObjectCreationExpressionSyntax
+                                or ElementAccessExpressionSyntax
+                                or ElementBindingExpressionSyntax
+                                or ImplicitElementAccessSyntax
+                        && (
+                            HasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
+                            || HasCallerParameter(node, model, "CallerLineNumberAttribute")
+                        )
                     )
+                    || AddHasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
+                    || AddHasCallerParameter(node, model, "CallerLineNumberAttribute")
                 );
     }
 
     private static bool HasCallerParameter(SyntaxNode call, SemanticModel model, string attributeName) =>
-        model.GetSymbolInfo(call).Symbol is IMethodSymbol method
-        // An extension method called on its receiver hides the parameter that captures the receiver.
-        && (method.ReducedFrom ?? method).Parameters.Any(parameter =>
+        HasCallerParameter(model.GetSymbolInfo(call).Symbol, attributeName);
+
+    private static bool AddHasCallerParameter(SyntaxNode node, SemanticModel model, string attributeName) =>
+        node is ExpressionSyntax element
+        && element.Parent.IsKind(SyntaxKind.CollectionInitializerExpression)
+        && HasCallerParameter(model.GetCollectionInitializerSymbolInfo(element).Symbol, attributeName);
+
+    private static bool HasCallerParameter(ISymbol? called, string attributeName) =>
+        called switch
+        {
+            // An extension method called on its receiver hides the parameter that captures the receiver.
+            IMethodSymbol method => (method.ReducedFrom ?? method).Parameters,
+            IPropertySymbol indexer => indexer.Parameters,
+            _ => [],
+        }
+            is var parameters
+        && parameters.Any(parameter =>
             parameter
                 .GetAttributes()
                 .Any(attribute =>
