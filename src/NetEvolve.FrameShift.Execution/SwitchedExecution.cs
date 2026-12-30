@@ -221,7 +221,7 @@ internal sealed class SwitchedExecution : IDisposable
         CancellationToken cancellationToken
     )
     {
-        var workspace = Rent();
+        var workspace = Rent(id);
         var hostStart = Stopwatch.GetTimestamp();
 
         try
@@ -405,18 +405,26 @@ internal sealed class SwitchedExecution : IDisposable
         : _ids.ContainsKey(mutation) ? 2
         : 3;
 
-    private MutantSwapWorkspace Rent()
+    // A workspace whose production assembly activates the mutant even without the environment variable.
+    private MutantSwapWorkspace Rent(int id)
     {
-        if (_idle.TryTake(out var workspace))
+        var start = Stopwatch.GetTimestamp();
+        var assemblyBytes = MutantSchemataBuilder.Activate(_assemblyBytes!, id);
+
+        if (
+            _idle.TryTake(out var workspace)
+            && !workspace.TryReplace(_options.ProductionAssemblyFileName, assemblyBytes)
+        )
         {
-            return workspace;
+            // Something still holds the assembly, for example a child process left behind: take a fresh copy.
+            workspace.Dispose();
+            workspace = null;
         }
 
-        var start = Stopwatch.GetTimestamp();
-        workspace = MutantSwapWorkspace.Prepare(
+        workspace ??= MutantSwapWorkspace.Prepare(
             _options.TestOutputDirectory,
             _options.ProductionAssemblyFileName,
-            _assemblyBytes!
+            assemblyBytes
         );
         _timings.AddWorkspace(Stopwatch.GetElapsedTime(start));
 

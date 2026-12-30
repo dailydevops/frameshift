@@ -67,6 +67,28 @@ internal sealed class MutantSwapWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Replaces the production assembly of the copy. Returns <see langword="false" /> when that is not possible,
+    /// so that the workspace must not be used again.
+    /// </summary>
+    public bool TryReplace(string productionAssemblyFileName, byte[] assemblyBytes)
+    {
+        var path = Path.Combine(Directory, productionAssemblyFileName);
+
+        try
+        {
+            // Not overwritten in place: a process that still maps the old file keeps it.
+            File.Delete(path);
+            File.WriteAllBytes(path, assemblyBytes);
+
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Removes the temporary copy.
     /// </summary>
     public void Dispose() => TryDelete(Directory);

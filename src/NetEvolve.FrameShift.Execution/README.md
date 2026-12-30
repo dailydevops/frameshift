@@ -143,10 +143,11 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
 ### Switching and rebuilding
 
 Most mutants are compiled together into one assembly, in which the environment variable
-`FRAMESHIFT_ACTIVE_MUTANT` selects at most one of them; `frameshift` sets it for every test host. Mutants
-that cannot be switched without changing their behavior, for example in constants or expression trees, are
-built on their own, each with a fresh copy of the test output. The output tells how many mutants took which
-path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
+`FRAMESHIFT_ACTIVE_MUTANT` selects at most one of them; `frameshift` sets it for every test host and also writes the
+mutant into the copy of the assembly that host runs against, so that a child process with a cleared or replaced
+environment runs the same mutant. Mutants that cannot be switched without changing their behavior, for example in
+constants or expression trees, are built on their own, each with a fresh copy of the test output. The output tells how
+many mutants took which path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
 
 The run without an active mutant gets the whole `--timeout-seconds`, like the baseline; every mutant gets the
 [timeout per mutant](#timeout-per-mutant).
@@ -161,9 +162,6 @@ output is reused, though: each worker keeps one for all the mutants it switches.
 behind in its output directory, or changes files there, can influence later mutants** and cause false
 `Killed` or `Survived` verdicts. Such tests have to clean up after themselves, or use a new temporary
 directory.
-
-A test that starts another process with an environment of its own has to pass `FRAMESHIFT_ACTIVE_MUTANT` on,
-otherwise the production code in that process runs unmutated.
 
 ### Tests per mutant
 
