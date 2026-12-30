@@ -12,7 +12,7 @@ The analysis has to run in two passes, and that constraint shapes the whole solu
 
 The **test side** therefore runs first. A test-framework specific analyzer discovers the test methods of the project, walks the code reachable from them inside the test assembly and records every production member they reference. A source generator serialises that list into a _test-surface manifest_ and emits it as a generated source file; the packaged MSBuild target `FrameShiftWriteTestSurfaceManifest` turns that file into `<ProjectName>.<TargetFramework>.frameshift` next to the test project. The manifest is a plain, line-based text file beginning with `frameshift-test-surface/1`, with one documentation comment id per line, prefixed `T` for a test method and `R` for a referenced production member. It is meant to be checked in and diffed.
 
-The **production side** consumes the manifest through `AdditionalFiles`. `MutationCoverageAnalyzer` seeds the reachable set from the recorded member ids, closes it transitively over the production call graph — which only this side can see — walks every syntax tree, generates the candidate mutants, verifies by in-memory recompilation that each one still compiles, and classifies those that cannot change observable behaviour. What remains is reported: `FSH0001` for a meaningful mutant in an unreachable member, `FSH0002` for a mutant without observable effect, `FSH0003` for a manifest that is missing, malformed or stale, `FSH0004` for a test method that references no production member at all, and `FSH0006` for a mutation point that is reached, but only by tests contributing a single input combination in total — reachable code whose mutation would still go unnoticed. A project without a manifest stays silent, because it has not opted in; the MSBuild warning `FSH0005` reports the missing setup instead.
+The **production side** consumes the manifest through `AdditionalFiles`. `MutationCoverageAnalyzer` seeds the reachable set from the recorded member ids, closes it transitively over the production call graph — which only this side can see — walks every syntax tree, generates the candidate mutants, verifies by in-memory recompilation that each one still compiles, and classifies those that cannot change observable behaviour or are excluded by policy. What remains is reported: `FSH0001` for a meaningful mutant in an unreachable member, `FSH0002` for a mutant without observable effect, `FSH0008` for one excluded by policy although a test may kill it, `FSH0003` for a manifest that is missing, malformed or stale, `FSH0004` for a test method that references no production member at all, and `FSH0006` for a mutation point that is reached, but only by tests contributing a single input combination in total — reachable code whose mutation would still go unnoticed. A project without a manifest stays silent, because it has not opted in; the MSBuild warning `FSH0005` reports the missing setup instead.
 
 ```mermaid
 flowchart LR
@@ -30,7 +30,7 @@ flowchart LR
         P2["Mutations<br/>operator registry · rewriting"]
         P3["MutantCompiler<br/>in-memory recompilation"]
         P4["Equivalence<br/>triviality classification"]
-        P5["Diagnostics<br/>FSH0001 · FSH0002 · FSH0003"]
+        P5["Diagnostics<br/>FSH0001 · FSH0002 · FSH0003 · FSH0008"]
         P1 --> P2 --> P3 --> P4 --> P5
     end
 
@@ -45,7 +45,7 @@ Inside `src/NetEvolve.FrameShift` the code is organised by layer, and each layer
 - **`Generation`** — the incremental source generator that emits the manifest as a generated file, because a generator must never touch the file system.
 - **`Mutations`** and **`Mutations/Operators`** — the 38 mutation operators, the registry that indexes them by the syntax kinds they support, the generator that applies them, and the compiler that verifies each mutant.
 - **`Mutations/RegularExpressions`** — the building blocks for reasoning about regular expression patterns: an options-aware pattern tokenizer, the locator that recognises a pattern in source, and a validity check that answers whether a rewritten pattern is still a legal pattern. The eight operators of the regular-expression pattern family are built on them.
-- **`Equivalence`** — decides whether a mutant is trivial, deliberately one-sided: triviality is only reported when it can be proven, so a real gap is never hidden.
+- **`Equivalence`** — decides whether a mutant is proven equivalent or excluded by policy, deliberately one-sided: equivalence is only claimed when it can be proven.
 - **`Reachability`** — turns the flat manifest seed into the transitive set of members a test can actually reach, with its limits (reflection, dynamic dispatch) documented in the source.
 - **`Configuration`** — the strongly typed options and the `build_property.*` keys the analyzers read.
 - **`Diagnostics`** — the diagnostic ids and descriptors, the single source of truth for titles, messages and help links.

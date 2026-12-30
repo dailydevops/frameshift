@@ -14,7 +14,7 @@
                                                          Default: true.
       FrameShiftMaxMutantsPerMember         integer      Caps the mutants generated per member, at least 1.
                                                          Default: 64.
-      FrameShiftReportTrivialMutants        true|false   Reports mutants without observable effect.
+      FrameShiftReportTrivialMutants        true|false   Reports equivalent and excluded mutants.
                                                          Default: true.
       FrameShiftEnableRegexPatternMutations true|false   Runs the regular-expression pattern operators
                                                          (anchors, quantifiers, groups, alternation).

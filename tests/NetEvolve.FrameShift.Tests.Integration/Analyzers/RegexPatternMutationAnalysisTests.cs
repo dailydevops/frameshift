@@ -364,7 +364,7 @@ public class RegexPatternMutationAnalysisTests
 
         var gapMessages = Summaries(diagnostics).Select(summary => summary.Message).ToArray();
         var trivialMessages = DiagnosticAssertions
-            .Summarise(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant))
+            .Summarise(AnalyzerRunner.Trivial(diagnostics))
             .Select(summary => summary.Message)
             .ToArray();
 

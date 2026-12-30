@@ -13,15 +13,17 @@ using NetEvolve.FrameShift.Mutations;
 using NetEvolve.FrameShift.Mutations.RegularExpressions;
 
 /// <summary>
-/// Decides whether a candidate <see cref="Mutation" /> is trivial, meaning that no test could ever
-/// observe the difference between the mutant and the original code.
+/// Decides whether a candidate <see cref="Mutation" /> is trivial, meaning that it is not reported as a
+/// testing gap. That is either proven, because no test could observe the difference between the mutant and
+/// the original code, or a policy, because the mutant is not worth a diagnostic although a test may kill it.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The classification is deliberately one-sided. A wrong <see cref="EquivalenceVerdict.NotTrivial" />
 /// verdict only costs a warning that a reviewer can dismiss, while a wrong trivial verdict silently
-/// hides a real testing gap, which is exactly what FrameShift exists to find. Every check therefore
-/// only reports triviality when it can actually prove it and returns
+/// hides a real testing gap, which is exactly what FrameShift exists to find. A check therefore only
+/// claims equivalence (<see cref="EquivalenceVerdict.Trivial" />) when it can actually prove it, names
+/// everything else a policy (<see cref="EquivalenceVerdict.Excluded" />) and returns
 /// <see cref="EquivalenceVerdict.NotTrivial" /> in every uncertain case, including unsupported
 /// constant types, foreign syntax trees and every shape a check does not fully understand.
 /// </para>
@@ -45,8 +47,10 @@ internal static class EquivalenceClassifier
     private const string ConstantDeclarationReason = "the mutation only changes a compile-time constant";
     private const string DefaultParameterReason = "the mutation only changes a default parameter value";
     private const string CaseLabelReason = "the mutation only changes a compile-time case label";
+    private const string CapturedConstantReason =
+        "the folded constant is an argument or receiver, whose source text can be captured";
     private const string ConfigureAwaitArgumentReason =
-        "the mutation only flips the captured-context argument of ConfigureAwait, which no test can observe";
+        "the mutation only flips the captured-context argument of ConfigureAwait";
     private const string WellKnownMemberReason = "the containing member is a well known infrastructure member";
     private const string CompilerGeneratedReason = "the containing member is compiler generated";
     private const string ExcludedMemberReason = "the containing member is excluded from coverage";
@@ -103,10 +107,24 @@ internal static class EquivalenceClassifier
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        return ClassifyNoOpRewrite(mutation)
-            ?? ClassifyConstantFolding(mutation, semanticModel, cancellationToken)
+        var noOp = ClassifyNoOpRewrite(mutation);
+        if (noOp is not null)
+        {
+            return noOp;
+        }
+
+        // A proof wins over a policy, so the folded constant that is excluded by policy only counts after the
+        // unreachable statement had its chance.
+        var folding = ClassifyConstantFolding(mutation, semanticModel, cancellationToken);
+        if (folding is { IsProvablyEquivalent: true })
+        {
+            return folding;
+        }
+
+        return ClassifyUnreachableStatement(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
+            ?? folding
             ?? ClassifyRegexQuantifierShorthand(mutation, semanticModel, cancellationToken)
-            ?? ClassifyUnreachableCode(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
+            ?? ClassifyThrowOnlyBody(mutation)
             ?? ClassifyDiscardedResult(mutation, semanticModel, cancellationToken)
             ?? ClassifyConstantOnlyContext(mutation)
             ?? ClassifyConfigureAwaitArgument(mutation, semanticModel, cancellationToken)
@@ -153,8 +171,26 @@ internal static class EquivalenceClassifier
             return null;
         }
 
-        return EquivalenceVerdict.Trivial(ConstantFoldingReason);
+        // [CallerArgumentExpression] hands the source text of an argument or receiver to the callee, so one
+        // with the same value can still be observed.
+        return mutation.Original.AncestorsAndSelf().Any(node => IsArgument(node) || IsReceiver(node))
+            ? EquivalenceVerdict.Excluded(CapturedConstantReason)
+            : EquivalenceVerdict.Trivial(ConstantFoldingReason);
     }
+
+    // Elements and interpolations are arguments of Add and Append calls that have no argument syntax.
+    private static bool IsArgument(SyntaxNode node) =>
+        node is ArgumentSyntax or AttributeArgumentSyntax or CollectionElementSyntax or InterpolationSyntax
+        || node.Parent.IsKind(SyntaxKind.CollectionInitializerExpression);
+
+    // Any receiver counts, not only that of an extension method: claiming too little is harmless.
+    private static bool IsReceiver(SyntaxNode node) =>
+        node.Parent switch
+        {
+            MemberAccessExpressionSyntax access => access.Expression == node,
+            ConditionalAccessExpressionSyntax access => access.Expression == node,
+            _ => false,
+        };
 
     /// <summary>
     /// Determines whether two folded constants are indistinguishable at run time.
@@ -740,7 +776,7 @@ internal static class EquivalenceClassifier
             return null;
         }
 
-        return EquivalenceVerdict.Trivial(reason);
+        return EquivalenceVerdict.Excluded(reason);
     }
 
     /// <summary>
@@ -1000,22 +1036,18 @@ internal static class EquivalenceClassifier
     /// </param>
     /// <param name="cancellationToken">A token to observe.</param>
     /// <returns>A trivial verdict, or <see langword="null" /> if the check does not apply.</returns>
-    private static EquivalenceVerdict? ClassifyUnreachableCode(
+    private static EquivalenceVerdict? ClassifyUnreachableStatement(
         Mutation mutation,
         SemanticModel semanticModel,
         UnreachableCodeDiagnosticsCache? unreachableCodeDiagnosticsCache,
         CancellationToken cancellationToken
-    )
-    {
-        if (HasThrowOnlyBody(mutation.Original))
-        {
-            return EquivalenceVerdict.Trivial(ThrowOnlyBodyReason);
-        }
-
-        return IsInUnreachableStatement(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
+    ) =>
+        IsInUnreachableStatement(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
             ? EquivalenceVerdict.Trivial(UnreachableStatementReason)
             : null;
-    }
+
+    private static EquivalenceVerdict? ClassifyThrowOnlyBody(Mutation mutation) =>
+        HasThrowOnlyBody(mutation.Original) ? EquivalenceVerdict.Excluded(ThrowOnlyBodyReason) : null;
 
     /// <summary>
     /// Determines whether the compiler reports unreachable code covering the mutation location.
@@ -1169,11 +1201,11 @@ internal static class EquivalenceClassifier
 
         if (outermost.Parent is ExpressionStatementSyntax)
         {
-            return EquivalenceVerdict.Trivial(DiscardedStatementReason);
+            return EquivalenceVerdict.Excluded(DiscardedStatementReason);
         }
 
         return IsDiscardAssignment(outermost, semanticModel, cancellationToken)
-            ? EquivalenceVerdict.Trivial(DiscardAssignmentReason)
+            ? EquivalenceVerdict.Excluded(DiscardAssignmentReason)
             : null;
     }
 
@@ -1289,7 +1321,7 @@ internal static class EquivalenceClassifier
             var reason = GetConstantOnlyContextReason(ancestor);
             if (reason is not null)
             {
-                return EquivalenceVerdict.Trivial(reason);
+                return EquivalenceVerdict.Excluded(reason);
             }
         }
 
@@ -1327,10 +1359,8 @@ internal static class EquivalenceClassifier
     /// </summary>
     /// <remarks>
     /// That argument only decides which synchronization context the continuation resumes on; it
-    /// changes no return value, throws nothing new, and touches no other state a test could assert
-    /// on. Unlike every other check in this classifier, this is not a proof from the shape of a
-    /// particular fixture - it holds for every call site, because the documented contract of the
-    /// parameter itself is scheduling, not behaviour. The method is resolved through the semantic
+    /// changes no return value. It is a policy and no proof, because a test with a synchronization context of
+    /// its own can see where the continuation resumes. The method is resolved through the semantic
     /// model, exactly like the culture-sensitivity family does, so a same-named method on a type of
     /// your own is never mistaken for it.
     /// </remarks>
@@ -1363,7 +1393,7 @@ internal static class EquivalenceClassifier
             return null;
         }
 
-        return IsConfigureAwaitMethod(method) ? EquivalenceVerdict.Trivial(ConfigureAwaitArgumentReason) : null;
+        return IsConfigureAwaitMethod(method) ? EquivalenceVerdict.Excluded(ConfigureAwaitArgumentReason) : null;
     }
 
     /// <summary>
@@ -1420,20 +1450,20 @@ internal static class EquivalenceClassifier
     {
         if (IsWellKnownMember(symbol))
         {
-            return EquivalenceVerdict.Trivial(WellKnownMemberReason);
+            return EquivalenceVerdict.Excluded(WellKnownMemberReason);
         }
 
         if (symbol.IsImplicitlyDeclared)
         {
-            return EquivalenceVerdict.Trivial(CompilerGeneratedReason);
+            return EquivalenceVerdict.Excluded(CompilerGeneratedReason);
         }
 
         if (HasAttribute(symbol, "ExcludeFromCodeCoverageAttribute", "GeneratedCodeAttribute"))
         {
-            return EquivalenceVerdict.Trivial(ExcludedMemberReason);
+            return EquivalenceVerdict.Excluded(ExcludedMemberReason);
         }
 
-        return HasAttribute(symbol, "ObsoleteAttribute") ? EquivalenceVerdict.Trivial(ObsoleteMemberReason) : null;
+        return HasAttribute(symbol, "ObsoleteAttribute") ? EquivalenceVerdict.Excluded(ObsoleteMemberReason) : null;
     }
 
     /// <summary>

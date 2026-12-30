@@ -208,7 +208,7 @@ public class EquivalenceClassifierRegexTests
 
     private static async Task AssertTrivialAsync(EquivalenceVerdict verdict, string expectedReason)
     {
-        _ = await Assert.That(verdict.IsTrivial).IsTrue();
+        _ = await Assert.That(verdict.IsExcludedByPolicy).IsTrue();
         _ = await Assert.That(verdict.Reason).IsEqualTo(expectedReason);
     }
 

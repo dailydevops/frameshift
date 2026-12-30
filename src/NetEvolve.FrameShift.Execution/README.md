@@ -288,11 +288,11 @@ progress line names the reason:
 ```
 
 This covers mutants that are syntactically identical to the original, that fold to the same constant outside
-of an argument list, a receiver, a collection initializer or expression and an interpolation hole, or that sit in an already
-unreachable statement. It uses the classifier behind
-[FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md), but that rule's other
-reasons describe mutants which are not worth a diagnostic although a test can still kill them, so those are
-executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the
+of an argument or attribute argument list, a receiver, a collection initializer or expression and an interpolation hole, or that sit in an already
+unreachable statement. These are the mutants the analyzer reports as
+[FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md). Those it excludes by
+policy ([FSH0008](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0008.md)) can still be
+killed, so they are executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the
 score like any other survivor. The one difference to executing it: a slow or flaky test suite can no longer
 turn it into `Timed out` or `Killed`.
 

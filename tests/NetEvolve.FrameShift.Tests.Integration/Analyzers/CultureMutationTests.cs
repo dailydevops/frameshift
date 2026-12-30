@@ -737,7 +737,7 @@ public class CultureMutationTests
         string.Join(LineFeed, entries.OrderBy(entry => entry, StringComparer.Ordinal));
 
     private static string Trivial(ImmutableArray<Diagnostic> diagnostics) =>
-        DiagnosticAssertions.Describe(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant));
+        DiagnosticAssertions.Describe(AnalyzerRunner.Trivial(diagnostics));
 
     private static string ToText(int value) => value.ToString(CultureInfo.InvariantCulture);
 

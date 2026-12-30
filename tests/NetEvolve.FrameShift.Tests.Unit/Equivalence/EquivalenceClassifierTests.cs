@@ -29,7 +29,9 @@ public class EquivalenceClassifierTests
     private const string DefaultParameterReason = "the mutation only changes a default parameter value";
     private const string CaseLabelReason = "the mutation only changes a compile-time case label";
     private const string ConfigureAwaitArgumentReason =
-        "the mutation only flips the captured-context argument of ConfigureAwait, which no test can observe";
+        "the mutation only flips the captured-context argument of ConfigureAwait";
+    private const string CapturedConstantReason =
+        "the folded constant is an argument or receiver, whose source text can be captured";
     private const string WellKnownMemberReason = "the containing member is a well known infrastructure member";
     private const string ExcludedMemberReason = "the containing member is excluded from coverage";
     private const string ObsoleteMemberReason = "the containing member is marked obsolete";
@@ -75,6 +77,27 @@ public class EquivalenceClassifierTests
         var verdict = ClassifyBinary(source, SyntaxKind.DivideExpression);
 
         await AssertTrivialAsync(verdict, ConstantFoldingReason).ConfigureAwait(false);
+    }
+
+    [Test]
+    [Arguments("public int Ratio() => System.Math.Abs(/*!*/1 * 1);")]
+    [Arguments("public string Ratio() => (/*!*/1 * 1).ToString();")]
+    [Arguments("[System.ComponentModel.DefaultValue(/*!*/1 * 1)] public int Ratio() => 1;")]
+    public async Task Classify_SameConstantWhoseTextCanBeCaptured_IsExcludedByPolicy(string member)
+    {
+        var verdict = ClassifyBinary(WrapMember(member), SyntaxKind.DivideExpression);
+
+        await AssertTrivialAsync(verdict, CapturedConstantReason).ConfigureAwait(false);
+    }
+
+    [Test]
+    public async Task Classify_CapturedSameConstantInUnreachableStatement_IsProvenUnreachable()
+    {
+        var source = WrapStatements("return left;\n        return System.Math.Abs(/*!*/1 * 1);");
+
+        var verdict = ClassifyBinary(source, SyntaxKind.DivideExpression);
+
+        await AssertTrivialAsync(verdict, UnreachableStatementReason).ConfigureAwait(false);
     }
 
     [Test]
@@ -381,6 +404,11 @@ public class EquivalenceClassifierTests
         {
             _ = await Assert.That(verdict.IsTrivial).IsTrue();
             _ = await Assert.That(verdict.Reason).IsEqualTo(expectedReason);
+            // Only these three are proofs. Everything else is a policy a test may get around.
+            _ = await Assert
+                .That(verdict.IsProvablyEquivalent)
+                .IsEqualTo(expectedReason is NoOpReason or ConstantFoldingReason or UnreachableStatementReason);
+            _ = await Assert.That(verdict.IsExcludedByPolicy).IsNotEqualTo(verdict.IsProvablyEquivalent);
         }
     }
 

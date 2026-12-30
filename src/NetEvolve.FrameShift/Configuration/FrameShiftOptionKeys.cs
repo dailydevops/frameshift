@@ -37,7 +37,7 @@ internal static class FrameShiftOptionKeys
 
     /// <summary>
     /// MSBuild property <c>FrameShiftReportTrivialMutants</c>: a <see cref="bool" /> deciding whether
-    /// mutants without observable effect are reported. Defaults to <see langword="true" />.
+    /// equivalent mutants (<c>FSH0002</c>) and those excluded by policy (<c>FSH0008</c>) are reported. Defaults to <see langword="true" />.
     /// </summary>
     public const string ReportTrivialMutants = BuildPropertyPrefix + "FrameShiftReportTrivialMutants";
 
