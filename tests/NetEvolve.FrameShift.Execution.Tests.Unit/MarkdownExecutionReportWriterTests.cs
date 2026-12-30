@@ -94,6 +94,25 @@ public class MarkdownExecutionReportWriterTests
     }
 
     [Test]
+    public async Task Write_UnreachedSurvivor_MarksOnlyThatMutant()
+    {
+        var unreached = CreateMutation("Unused.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
+        var executed = CreateMutation("Used.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
+        var score = MutationScore.FromResults([
+            new MutantExecutionResult(unreached, MutantVerdict.Survived, failure: null) { Unreached = true },
+            new MutantExecutionResult(executed, MutantVerdict.Survived, failure: null),
+        ]);
+
+        var markdown = MarkdownExecutionReportWriter.Write(ExecutionReport.FromScore(score));
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(markdown).Contains("`+ => -` (not executed by any test)");
+            _ = await Assert.That(markdown).DoesNotContain("`- => +` (not");
+        }
+    }
+
+    [Test]
     public async Task Write_DisplayNameContainsPipeCharacter_EscapesPipeInsteadOfBreakingTheTable()
     {
         var mutation = CreateMutation("Fixture.cs", "class Fixture { void M() { var x = 1 + 2; } }", "a | b");

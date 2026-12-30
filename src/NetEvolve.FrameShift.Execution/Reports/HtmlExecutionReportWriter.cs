@@ -2,7 +2,6 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Linq;
 using System.Net;
 using System.Text;
 
@@ -145,8 +144,9 @@ internal static class HtmlExecutionReportWriter
             .Append(WebUtility.HtmlEncode(description))
             .Append("</p><table><thead><tr><th>File</th><th>Line</th><th>Mutation</th></tr></thead><tbody>");
 
-        foreach (var mutation in results.Select(result => result.Mutation))
+        foreach (var result in results)
         {
+            var mutation = result.Mutation;
             var lineSpan = mutation.Location.GetLineSpan();
             var fileName = Path.GetFileName(lineSpan.Path);
             var line = lineSpan.StartLinePosition.Line + 1;
@@ -157,7 +157,7 @@ internal static class HtmlExecutionReportWriter
                 .Append("</td><td>")
                 .Append(line)
                 .Append("</td><td>")
-                .Append(WebUtility.HtmlEncode(mutation.DisplayName))
+                .Append(WebUtility.HtmlEncode(mutation.DisplayName + result.UnreachedNote))
                 .Append("</td></tr>");
         }
 

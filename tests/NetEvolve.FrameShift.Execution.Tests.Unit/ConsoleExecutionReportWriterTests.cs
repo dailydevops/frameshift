@@ -68,6 +68,28 @@ public class ConsoleExecutionReportWriterTests
     }
 
     [Test]
+    public async Task WriteAsync_UnreachedSurvivor_MarksOnlyThatMutant()
+    {
+        var unreached = CreateMutation("Unused.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
+        var executed = CreateMutation("Used.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
+        var score = MutationScore.FromResults([
+            new MutantExecutionResult(unreached, MutantVerdict.Survived, failure: null) { Unreached = true },
+            new MutantExecutionResult(executed, MutantVerdict.Survived, failure: null),
+        ]);
+
+        using var output = new StringWriter();
+        await ConsoleExecutionReportWriter.WriteAsync(output, ExecutionReport.FromScore(score)).ConfigureAwait(false);
+
+        var text = output.ToString();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(text).Contains("Unused.cs:1 '+ => -' (not executed by any test)");
+            _ = await Assert.That(text).DoesNotContain("Used.cs:1 '- => +' (not");
+        }
+    }
+
+    [Test]
     public async Task WriteAsync_AllThreeGroupsPresent_WritesEverySectionInDocumentedOrder()
     {
         var survived = CreateMutation("Calculator.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");

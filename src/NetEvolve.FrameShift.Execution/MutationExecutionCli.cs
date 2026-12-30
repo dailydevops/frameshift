@@ -362,7 +362,7 @@ internal static class MutationExecutionCli
     {
         var notExecuted =
             result.DuplicateOf is { } original ? $" (same program as '{original.DisplayName}', not executed again)"
-            : result.Unreached ? " (not executed by any test)"
+            : result.Unreached ? result.UnreachedNote
             : result.Unchanged ? " (never changed a value)"
             : result.EquivalenceReason is { } reason ? $" (not executed: {reason})"
             : null;
