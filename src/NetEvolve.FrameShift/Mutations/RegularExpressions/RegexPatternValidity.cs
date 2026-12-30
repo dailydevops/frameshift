@@ -71,11 +71,6 @@ internal static class RegexPatternValidity
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="pattern" /> is <see langword="null" />.</exception>
     [SuppressMessage(
-        "Security",
-        "MA0009:Regular expressions should not be vulnerable to Denial of Service attacks",
-        Justification = "Construction only parses the pattern, it never matches, so a match timeout cannot apply."
-    )]
-    [SuppressMessage(
         "Security Hotspot",
         "S6444:Pass a timeout to limit the execution time",
         Justification = "Construction only parses the pattern, it never matches, so a match timeout cannot apply."
