@@ -1,6 +1,8 @@
 namespace NetEvolve.FrameShift.Execution;
 
+using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 /// <summary>
@@ -31,31 +33,26 @@ internal static class ProcessTestHostRunner
     /// <param name="timeout">
     /// The time to wait before the process is killed and the run is reported as timed out.
     /// </param>
+    /// <param name="arguments">Arguments appended unchanged after the assembly path.</param>
+    /// <param name="activeMutant">
+    /// The id of the mutant a schemata assembly activates in this process, see
+    /// <see cref="MutantSchemataBuilder.EnvironmentVariableName" />; <see langword="null" /> leaves the
+    /// environment as inherited.
+    /// </param>
     /// <param name="cancellationToken">A token observed while waiting for the process to exit.</param>
     /// <returns>The outcome of the run.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="assemblyPath" /> is <see langword="null" />.</exception>
     public static async Task<TestHostRunResult> RunAsync(
         string assemblyPath,
         TimeSpan timeout,
+        ImmutableArray<string> arguments = default,
+        int? activeMutant = null,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(assemblyPath);
 
-        // Resolving "dotnet" through PATH, rather than an absolute path, is deliberate: it is the exact
-        // same executable this process itself was very likely started with, and there is no single
-        // correct absolute path for it across the machines a build or CI runner executes on.
-#pragma warning disable S4036 // Use an absolute path for this command
-        var startInfo = new ProcessStartInfo(DotnetExecutable)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(assemblyPath),
-        };
-#pragma warning restore S4036
-        startInfo.ArgumentList.Add(ExecCommand);
-        startInfo.ArgumentList.Add(assemblyPath);
+        var startInfo = CreateStartInfo(assemblyPath, arguments, activeMutant);
 
         var standardOutput = new StringBuilder();
         var standardError = new StringBuilder();
@@ -85,9 +82,12 @@ internal static class ProcessTestHostRunner
                 standardError.ToString()
             );
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             KillProcessTree(process);
+            // A cancelled run must not leave the host running, nor its workspace still locked.
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             return new TestHostRunResult(
                 exitCode: null,
@@ -96,6 +96,42 @@ internal static class ProcessTestHostRunner
                 standardError.ToString()
             );
         }
+    }
+
+    private static ProcessStartInfo CreateStartInfo(
+        string assemblyPath,
+        ImmutableArray<string> arguments,
+        int? activeMutant
+    )
+    {
+        // Resolving "dotnet" through PATH, rather than an absolute path, is deliberate: it is the exact
+        // same executable this process itself was very likely started with, and there is no single
+        // correct absolute path for it across the machines a build or CI runner executes on.
+#pragma warning disable S4036 // Use an absolute path for this command
+        var startInfo = new ProcessStartInfo(DotnetExecutable)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(assemblyPath),
+        };
+#pragma warning restore S4036
+        startInfo.ArgumentList.Add(ExecCommand);
+        startInfo.ArgumentList.Add(assemblyPath);
+
+        foreach (var argument in arguments.IsDefault ? [] : arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        if (activeMutant is { } id)
+        {
+            startInfo.Environment[MutantSchemataBuilder.EnvironmentVariableName] = id.ToString(
+                CultureInfo.InvariantCulture
+            );
+        }
+
+        return startInfo;
     }
 
     private static void AppendLine(StringBuilder builder, string? line)

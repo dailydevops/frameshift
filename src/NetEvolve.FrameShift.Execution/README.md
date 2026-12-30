@@ -4,9 +4,9 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/NetEvolve.FrameShift.Execution.svg)](https://www.nuget.org/packages/NetEvolve.FrameShift.Execution/)
 [![License](https://img.shields.io/github/license/dailydevops/frameshift.svg)](https://github.com/dailydevops/frameshift/blob/main/LICENSE)
 
-`frameshift` is a .NET tool that runs execution-based mutation verification: it recompiles a
-production source file with one mutation applied at a time, runs the already-built test project
-against each mutant, and reports whether the test suite actually kills it. Where the
+`frameshift` is a .NET tool that runs execution-based mutation verification: it compiles the
+mutants of the production sources, runs the already-built test project against each of them, and
+reports whether the test suite actually kills it. Where the
 [`NetEvolve.FrameShift`](https://www.nuget.org/packages/NetEvolve.FrameShift/) analyzer answers
 "is this mutation point reachable from any test" at build time without executing anything, this
 tool answers the stronger question - "does the test suite actually fail" - by running the tests
@@ -14,8 +14,8 @@ for real, against every generated mutant.
 
 ## Features
 
-- Real execution, not static reachability - every mutant is recompiled and its already-built test
-  project's own test host is run against it as a real subprocess, so the verdict is "did a test
+- Real execution, not static reachability - every mutant is compiled and the already-built test
+  project's own test host is run against it as a real subprocess of its own, so the verdict is "did a test
   actually fail", not an approximation.
 - Test-framework agnostic - the test host is run exactly as its own runner would, and only its
   process exit code is read, so any framework the test project already uses works unmodified.
@@ -25,6 +25,11 @@ for real, against every generated mutant.
 - Reuses the same mutation operators as the [`NetEvolve.FrameShift`](https://www.nuget.org/packages/NetEvolve.FrameShift/)
   analyzer, so a mutant produced here is the same mutant that analyzer would have reported as a
   gap.
+- A provably equivalent mutant is not executed, see [Equivalent mutants](#equivalent-mutants).
+- A mutant no test executes is not executed either, see [Mutants no test executes](#mutants-no-test-executes).
+- Neither is a mutant whose value never differs, see [Mutants that never change a value](#mutants-that-never-change-a-value).
+- A mutant run stops at the first failing test, see [Stopping at the first failure](#stopping-at-the-first-failure).
+- Mutants that are provably the same program are executed once, see [Identical mutants](#identical-mutants).
 - A mutant that fails to recompile is reported as its own outcome (`Build failed`) instead of being
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
@@ -106,7 +111,7 @@ the test host against it. If that build does not compile, or the test host fails
 and no report are produced, and the exit code is `1`.
 
 ```text
-Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -116,9 +121,15 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --test-dll             The file name of the test assembly inside that directory.
   --source              A production source file to compile and generate mutations from.
                            Repeatable; pass every source file of the production assembly.
-  --timeout-seconds    How long to wait for one test host run before it is killed: the mutant
-                           is then reported as timed out, the unmutated baseline aborts the
-                           run. Defaults to 60.
+  --timeout-seconds    The longest one test host run may take before it is killed. The unmutated
+                           baseline gets all of it and aborts the run beyond it. A mutant gets
+                           10 seconds plus 5 times the baseline duration, never more than this,
+                           and is then reported as timed out. Defaults to 60.
+  --workers            How many mutants are executed at the same time. Defaults to half the
+                           processors, at least 1. Use 1 if the tests share ports, databases or
+                           files with fixed paths.
+  --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
+                           stop at the first failing test without one.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -127,11 +138,170 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            named by the GITHUB_STEP_SUMMARY environment variable.
 ```
 
+### Switching and rebuilding
+
+Most mutants are compiled together into one assembly, in which the environment variable
+`FRAMESHIFT_ACTIVE_MUTANT` selects at most one of them; `frameshift` sets it for every test host. Mutants
+that cannot be switched without changing their behavior, for example in constants or expression trees, are
+built on their own, each with a fresh copy of the test output. The output tells how many mutants took which
+path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
+
+The run without an active mutant gets the whole `--timeout-seconds`, like the baseline; every mutant gets the
+[timeout per mutant](#timeout-per-mutant).
+
+The assembly with all mutants is built with the same optimization level as every other build and first run without an active mutant. If it does
+not compile or the test host does not pass with it, a warning is printed and every mutant is built on its own.
+
+Each mutant still runs in a new test host process, so no static state is carried over. The copy of the test
+output is reused, though: each worker keeps one for all the mutants it switches. **A test that leaves files
+behind in its output directory, or changes files there, can influence later mutants** and cause false
+`Killed` or `Survived` verdicts. Such tests have to clean up after themselves, or use a new temporary
+directory.
+
+A test that starts another process with an environment of its own has to pass `FRAMESHIFT_ACTIVE_MUTANT` on,
+otherwise the production code in that process runs unmutated.
+
+### Parallel execution
+
+Mutants are executed in parallel, by default on half the processors; `--workers` changes that and
+`--workers 1` executes them one after another. Mutants running at the same time never share a copy of
+the test output, every mutant has its own test host process, and reports list the mutants in the same order for any number of workers.
+Progress is written as mutants finish.
+
+Test suites that share fixed ports, databases or absolute paths can disturb each other and cause false
+`Killed` verdicts. Use `--workers 1` for them. Parallel test hosts also compete for the processors: a
+test suite that already uses all of them runs slower per mutant and can exceed the timeout per mutant, so
+a mutant that would survive is reported as `Timed out`. Lower `--workers` then.
+
+### Timeout per mutant
+
+The baseline runs first and alone. Every mutant then gets
+`min(--timeout-seconds, 10 s + 5 x baseline duration)`, where the baseline duration includes compiling the
+unmutated sources. The effective value is printed before the first mutant. A fast suite therefore ends an
+endless loop after seconds, and `--timeout-seconds` can only lower the value, not raise it above the
+derived one.
+
+### Test host arguments
+
+Each `--test-arg` value is appended unchanged to `dotnet exec <test.dll>`, in the given order, for the
+baseline, the run without an active mutant and every mutant.
+
+### Stopping at the first failure
+
+One failing test is enough to kill a mutant, so every mutant run stops there by default. `frameshift` recognises
+the test framework by its assembly in the test output and appends the matching argument after those of
+`--test-arg`. The baseline and the run without an active mutant still execute the whole suite.
+
+| Framework (checked version)             | Recognised by                                           | Argument of a mutant run                      |
+| --------------------------------------- | ------------------------------------------------------- | --------------------------------------------- |
+| TUnit 1.95.10                           | `TUnit.Engine.dll`                                      | `--fail-fast`                                 |
+| xUnit v3 4.0.4, Testing Platform runner | `xunit.v3.core.dll`                                     | `--stop-on-fail on`                           |
+| xUnit v3 4.0.4, native runner           | `xunit.v3.core.dll`                                     | `-stopOnFail`                                 |
+| MSTest 4.5.3, MSTest runner             | `MSTest.TestFramework.dll`                              | `--maximum-failed-tests 1`                    |
+| MSTest 3.10.4, MSTest runner            | `Microsoft.VisualStudio.TestPlatform.TestFramework.dll` | `--maximum-failed-tests 1`                    |
+| NUnit 5.0.0, NUnit3TestAdapter 6.4.0    | `NUnit3.TestAdapter.dll`                                | `--settings <file>`, which sets `StopOnError` |
+
+Before the first mutant, the test host runs the unmutated assembly once more with that argument. Only if it passes
+is the argument used, because a host that does not know it would fail and report every mutant as killed. The
+output says which argument is used, or why mutant runs do not stop early:
+
+```text
+Mutant runs stop at the first failing test: --fail-fast
+```
+
+Nothing is added when `--test-arg` already passes `--fail-fast`, `-stopOnFail`, `--stop-on-fail` or
+`--maximum-failed-tests`, and for NUnit when `--settings` or the environment variable
+`TESTINGPLATFORM_VSTESTBRIDGE_RUNSETTINGS_FILE` names run settings. To stop early with your own NUnit settings,
+set `<StopOnError>true</StopOnError>` in their `<NUnit>` element. There is no switch to turn the default off.
+
+A stopped run exits with a failure and counts as `Killed`. A mutant that fails one test and hangs in a later one
+is therefore `Killed`, not `Timed out`. Tests that the framework cancels or never starts do not run their clean
+up, which matters if they leave files in the output directory, see
+[Switching and rebuilding](#switching-and-rebuilding).
+
+xUnit v2 has no entry: its test assembly is not a test host. Run with `dotnet exec` it exits with `0`
+without executing a test, so every mutant is reported as survived.
+
+### Equivalent mutants
+
+A mutant that provably cannot change behaviour is reported as `Survived` without a test host run, and the
+progress line names the reason:
+
+```text
+[3/17] Calculator.cs:8 '+ => -' -> Survived (not executed: the mutated expression folds to the same constant)
+```
+
+This covers mutants that are syntactically identical to the original, that fold to the same constant outside
+of an argument list, or that sit in an already unreachable statement. It uses the classifier behind
+[FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md), but that rule's other
+reasons describe mutants which are not worth a diagnostic although a test can still kill them, so those are
+executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the
+score like any other survivor. The one difference to executing it: a slow or flaky test suite can no longer
+turn it into `Timed out` or `Killed`.
+
+### Mutants no test executes
+
+Before the first mutant, the test host runs once against the switched assembly without an active mutant. That run
+records which mutants it reaches. A switched mutant it never reaches cannot be killed, so it is reported as
+`Survived` without a test host run, and the progress line says so:
+
+```text
+[4/17] Calculator.cs:12 '- => +' -> Survived (not executed by any test)
+```
+
+It counts into the score like any other survivor. Every process of that run, child processes included, writes
+each mutant it reaches at once into a temporary directory, so a process that is killed loses nothing. Every
+mutant is executed when that run records nothing or a record cannot be read completely. Mutants built on their
+own are always executed.
+
+This assumes a test suite that executes the same code in every run. A mutant that only some runs reach, for
+example through random input or timing, is reported as `Survived` if the recording run did not reach it. A child
+process that cannot see the temporary directory, for example in a container, is not recorded.
+
+### Mutants that never change a value
+
+If no test calls it with `a == b`, `a < b` and `a <= b` always give the same result, so no test can tell them
+apart. The run without an active mutant therefore also evaluates the value of such a mutant next to the
+original's. A switched mutant it reaches, but whose value never differs, is reported as `Survived` without a test
+host run of its own:
+
+```text
+[1/4] Calculator.cs:12 '< => <=' -> Survived (never changed a value)
+```
+
+It counts into the score like any other survivor. Only mutants of expressions whose second evaluation cannot be
+observed are compared: built from literals, locals, value parameters, built-in operators, numeric conversions and
+`?:`, all of type `bool`, `char`, an integer type, `float` or `double`. Calls, members such as properties, fields
+and constants, assignments, `await`, `ref`, `in` and `out` variables, checked operations and integral division
+(by `/` or `%`), which can throw, are not eligible, neither in the original nor in the mutant. Every other mutant
+is executed. `float` and `double` values are compared bit by bit.
+
+The limitations of [Mutants no test executes](#mutants-no-test-executes) apply here too: the test suite has to
+pass the same values in every run, and a local or parameter must not be changed by another thread while the
+expression is evaluated.
+
+### Identical mutants
+
+For `c ? a : b`, swapping the branches, negating the condition and, for a condition `!x`, removing the negation
+are the same program. Only one of them is executed. The others are reported with their own location and operator
+and the copied verdict, which counts into the score as usual:
+
+```text
+[2/9] Calculator.cs:5 'c ? a : b => !c ? a : b' -> Killed (same program as 'c ? a : b => c ? b : a', not executed again)
+```
+
+This applies only if `c`, or `x`, is of type `bool`. It does not apply inside expression trees and query
+expressions, to conditionals whose source text a `[CallerArgumentExpression]` parameter can receive, inside
+collection expressions and interpolated string handlers, or to a multi-line conditional containing a call with a
+caller line or argument parameter. All such mutants are executed. Comparison and equality operators are never
+grouped.
+
 ### Timings
 
 Every completed run ends its progress output with the baseline duration, the total duration, the mutants
 executed per second and the time spent compiling mutants, preparing the copies of the test output
-(including their removal) and running the test host. The three phase times are accumulated over all
+(including their removal) and running the test host. The mutants per second include building and checking
+the assembly with all mutants. The three phase times are accumulated over all
 mutants, without the baseline, so they can exceed the wall-clock time once runs overlap. Timings are not
 part of the reports.
 
@@ -174,7 +344,7 @@ frameshift \
 
 ### Advanced Example
 
-Lowering the timeout for a fast-failing test suite:
+Capping the timeout of a slow test suite:
 
 ```bash
 frameshift \
@@ -183,7 +353,7 @@ frameshift \
   --test-dll Calculator.Tests.dll \
   --source src/Calculator/Rates.cs \
   --source src/Calculator/Discounts.cs \
-  --timeout-seconds 15
+  --timeout-seconds 30
 ```
 
 ### Exit codes

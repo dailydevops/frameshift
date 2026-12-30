@@ -16,7 +16,9 @@ internal sealed class ExecutionCliOptions
     private const string ProductionAssemblyFlag = "--production-dll";
     private const string TestAssemblyFlag = "--test-dll";
     private const string SourceFlag = "--source";
+    private const string TestArgumentFlag = "--test-arg";
     private const string TimeoutFlag = "--timeout-seconds";
+    private const string WorkersFlag = "--workers";
     private const string ReportFormatFlag = "--report-format";
     private const string ReportPathFlag = "--report-path";
 
@@ -32,6 +34,8 @@ internal sealed class ExecutionCliOptions
         string testAssemblyFileName,
         ImmutableArray<string> sourceFilePaths,
         TimeSpan timeout,
+        int workers,
+        ImmutableArray<string> testArguments,
         ReportFormat reportFormat,
         string? reportPath
     )
@@ -41,6 +45,8 @@ internal sealed class ExecutionCliOptions
         TestAssemblyFileName = testAssemblyFileName;
         SourceFilePaths = sourceFilePaths;
         Timeout = timeout;
+        Workers = workers;
+        TestArguments = testArguments;
         ReportFormat = reportFormat;
         ReportPath = reportPath;
     }
@@ -73,6 +79,22 @@ internal sealed class ExecutionCliOptions
     public TimeSpan Timeout { get; }
 
     /// <summary>
+    /// Gets the number of mutants executed at the same time. <c>1</c> executes them one after another.
+    /// </summary>
+    public int Workers { get; }
+
+    /// <summary>
+    /// Gets the arguments passed to every test host, unchanged and in the order given.
+    /// </summary>
+    public ImmutableArray<string> TestArguments { get; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether mutant runs stop at the first failing test, see
+    /// <see cref="Execution.FailFast" />. There is no flag for it: tests switch it off to compare the verdicts.
+    /// </summary>
+    public bool StopAtFirstFailure { get; set; } = true;
+
+    /// <summary>
     /// Gets the format the end-of-run report is written in. Defaults to <see cref="ReportFormat.Console" />.
     /// </summary>
     public ReportFormat ReportFormat { get; }
@@ -90,7 +112,7 @@ internal sealed class ExecutionCliOptions
     /// The usage text printed on a parse failure or an explicit <c>--help</c>.
     /// </summary>
     public static string Usage => $"""
-        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
+        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
 
           {TestOutputFlag}         The build output directory of the test project (contains the test
                                    assembly, the production assembly and every dependency of both).
@@ -100,9 +122,15 @@ internal sealed class ExecutionCliOptions
           {TestAssemblyFlag}             The file name of the test assembly inside that directory.
           {SourceFlag}              A production source file to compile and generate mutations from.
                                    Repeatable; pass every source file of the production assembly.
-          {TimeoutFlag}    How long to wait for one test host run before it is killed: the mutant
-                                   is then reported as timed out, the unmutated baseline aborts the
-                                   run. Defaults to {DefaultTimeoutSeconds}.
+          {TimeoutFlag}    The longest one test host run may take before it is killed. The unmutated
+                                   baseline gets all of it and aborts the run beyond it. A mutant gets
+                                   10 seconds plus 5 times the baseline duration, never more than this,
+                                   and is then reported as timed out. Defaults to {DefaultTimeoutSeconds}.
+          {WorkersFlag}            How many mutants are executed at the same time. Defaults to half the
+                                   processors, at least 1. Use 1 if the tests share ports, databases or
+                                   files with fixed paths.
+          {TestArgumentFlag}           An argument passed unchanged to every test host. Repeatable. Mutant runs
+                                   stop at the first failing test without one.
           {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
                                    '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
           {ReportPathFlag}        The file the end-of-run report is written to. Required for
@@ -144,6 +172,8 @@ internal sealed class ExecutionCliOptions
             raw.TestAssemblyFileName!,
             raw.SourceFilePaths.ToImmutable(),
             TimeSpan.FromSeconds(raw.TimeoutSeconds),
+            raw.Workers,
+            raw.TestArguments.ToImmutable(),
             raw.ReportFormat,
             raw.ReportPath
         );
@@ -156,7 +186,9 @@ internal sealed class ExecutionCliOptions
         raw = new RawOptions
         {
             SourceFilePaths = ImmutableArray.CreateBuilder<string>(),
+            TestArguments = ImmutableArray.CreateBuilder<string>(),
             TimeoutSeconds = DefaultTimeoutSeconds,
+            Workers = Math.Max(1, Environment.ProcessorCount / 2),
             ReportFormat = ReportFormat.Console,
         };
 
@@ -200,6 +232,9 @@ internal sealed class ExecutionCliOptions
             case SourceFlag:
                 raw.SourceFilePaths.Add(value);
                 break;
+            case TestArgumentFlag:
+                raw.TestArguments.Add(value);
+                break;
             case TimeoutFlag:
                 if (!TryParseTimeoutSeconds(value, out var timeoutSeconds, out error))
                 {
@@ -207,6 +242,14 @@ internal sealed class ExecutionCliOptions
                 }
 
                 raw.TimeoutSeconds = timeoutSeconds;
+                break;
+            case WorkersFlag:
+                if (!TryParseWorkers(value, out var workers, out error))
+                {
+                    return false;
+                }
+
+                raw.Workers = workers;
                 break;
             case ReportFormatFlag:
                 if (!TryParseReportFormat(value, out var reportFormat, out error))
@@ -242,6 +285,20 @@ internal sealed class ExecutionCliOptions
         )
         {
             error = $"'{value}' is not a positive number of seconds.";
+
+            return false;
+        }
+
+        error = null;
+
+        return true;
+    }
+
+    private static bool TryParseWorkers(string value, out int workers, [NotNullWhen(false)] out string? error)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out workers) || workers <= 0)
+        {
+            error = $"'{value}' is not a positive number of workers.";
 
             return false;
         }
@@ -360,7 +417,11 @@ internal sealed class ExecutionCliOptions
 
         public required ImmutableArray<string>.Builder SourceFilePaths { get; init; }
 
+        public required ImmutableArray<string>.Builder TestArguments { get; init; }
+
         public int TimeoutSeconds { get; set; }
+
+        public int Workers { get; set; }
 
         public ReportFormat ReportFormat { get; set; }
 
