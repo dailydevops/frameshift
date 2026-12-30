@@ -360,7 +360,7 @@ public class RegexPatternLocatorTests
         }
         """";
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const string AttributePlaceholder = "ATTRIBUTE";
 
     private const string GeneratedRegexTemplate = """
@@ -667,7 +667,7 @@ public class RegexPatternLocatorTests
     [Arguments("_ = Regex.Replace(input, /*!*/\"a+\", \"b\");")]
     [Arguments("_ = Regex.Replace(input, /*!*/\"a+\", match => \"b\");")]
     [Arguments("_ = Regex.Split(input, /*!*/\"a+\");")]
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("_ = Regex.Count(input, /*!*/\"a+\");")]
     [Arguments("foreach (var match in Regex.EnumerateMatches(input, /*!*/\"a+\")) { }")]
 #endif
@@ -695,7 +695,7 @@ public class RegexPatternLocatorTests
     [Arguments("_ = Regex.Replace(input, /*!*/\"a+\", match => \"b\", RegexOptions.Singleline);")]
     [Arguments("_ = Regex.Split(input, /*!*/\"a+\", RegexOptions.Singleline);")]
     [Arguments("_ = Regex.Split(input, /*!*/\"a+\", RegexOptions.Singleline, TimeSpan.FromSeconds(1));")]
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("_ = Regex.Count(input, /*!*/\"a+\", RegexOptions.Singleline);")]
     [Arguments("foreach (var match in Regex.EnumerateMatches(input, /*!*/\"a+\", RegexOptions.Singleline)) { }")]
 #endif
@@ -961,7 +961,7 @@ public class RegexPatternLocatorTests
         }
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     [Test]
     public async Task TryLocate_GeneratedRegexWithoutOptions_ReportsTheAttributeOriginAndNoOptions()
     {
@@ -1402,7 +1402,7 @@ public class RegexPatternLocatorTests
     private static string CreateOptionsSource(string options) =>
         OptionsTemplate.Replace(OptionsPlaceholder, options, StringComparison.Ordinal);
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private static string CreateGeneratedRegexSource(string attribute) =>
         GeneratedRegexTemplate.Replace(AttributePlaceholder, attribute, StringComparison.Ordinal);
 #endif

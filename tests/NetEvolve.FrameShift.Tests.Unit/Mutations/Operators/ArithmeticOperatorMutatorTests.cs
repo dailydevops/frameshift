@@ -305,7 +305,7 @@ public class ArithmeticOperatorMutatorTests
         }
         """;
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const string ConstrainedGenericSource = """
         namespace Fixtures;
 
@@ -664,7 +664,7 @@ public class ArithmeticOperatorMutatorTests
     [Arguments("double", "double", "/*!*/left * right", "multiply")]
     [Arguments("int", "int", "checked(/*!*/left % right)", "modulo")]
     [Arguments("int", "int", "unchecked(/*!*/left - right)", "subtract")]
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("System.IntPtr", "System.IntPtr", "/*!*/left / right", "divide")]
 #endif
     public async Task CreateMutations_ArithmeticOperandType_ProducesEveryCounterpart(
@@ -771,7 +771,7 @@ public class ArithmeticOperatorMutatorTests
             .IsEquivalentTo(expectedIds);
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// The operator is declared on the constraint interface, and that interface declares nothing but its
     /// own operator, so no counterpart is found. The expression stays unmutated.

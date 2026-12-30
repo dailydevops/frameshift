@@ -94,7 +94,7 @@ public class StringComparerComparisonAxisParityTests
         // portion is compared, since the type name and member names are deliberately not shared.
         var displayName = mutation.DisplayName;
         var open = displayName.IndexOf('(', StringComparison.Ordinal);
-        var close = displayName.LastIndexOf(')');
+        var close = displayName.AsSpan().LastIndexOf(')');
 
         return displayName.Substring(open + 1, close - open - 1);
     }

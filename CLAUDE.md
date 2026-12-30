@@ -79,10 +79,9 @@ from the compilation is a documented limitation, not a workaround.
 - `templates/` — documentation templates (READMEs, ADRs).
 
 Both `src/NetEvolve.FrameShift` test projects multi-target one shared list defined once in
-`Directory.Build.props`: `net6.0`–`net10.0` everywhere, plus `net472`/`net48`/`net481` on Windows only
-(no .NET Framework targeting packs elsewhere). `xunit.v3.core` has no assets for `net6.0`/`net7.0`;
-every reference to an xUnit v3 type is guarded by `#if FRAMESHIFT_XUNIT_V3`. Keep such guards as
-narrow as the reference itself — per-framework `Compile` excludes are not used in this repository.
+`Directory.Build.props`: `net8.0`–`net11.0` everywhere, plus `net472`/`net48`/`net481` on Windows only
+(no .NET Framework targeting packs elsewhere). Per-framework `Compile` excludes are not used in this
+repository; keep any `#if` guard as narrow as the code it covers.
 
 ## Commands
 
