@@ -77,7 +77,7 @@ public class MutationCoverageAnalyzerTests
     private const string UnrelatedAdditionalFilePath = "Notes.txt";
 
     private const string DiscardedTrivialMessage =
-        "Mutation '+ => -' cannot change observable behaviour (the mutated value is assigned to a discard)";
+        "Mutation '+ => -' is excluded by policy (the mutated value is assigned to a discard)";
 
     private const int CoveredMemberLine = 7;
     private const int UncoveredMemberLine = 15;
@@ -465,7 +465,7 @@ public class MutationCoverageAnalyzerTests
             _ = await Assert.That(problems).Count().IsEqualTo(1);
             _ = await Assert.That(DiagnosticAssertions.Describe(problems)).Contains("empty or stale");
             _ = await Assert.That(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.UnreachableMutationPoint)).IsEmpty();
-            _ = await Assert.That(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant)).IsEmpty();
+            _ = await Assert.That(AnalyzerRunner.Trivial(diagnostics)).IsEmpty();
         }
     }
 
@@ -668,7 +668,7 @@ public class MutationCoverageAnalyzerTests
         var compilation = CompilationFactory.Create(TrivialSource, ProductionAssemblyName);
 
         var diagnostics = await RunAsync(compilation, [CreateManifest(ReachedMemberId)]).ConfigureAwait(false);
-        var trivial = DiagnosticAssertions.Summarise(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant));
+        var trivial = DiagnosticAssertions.Summarise(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.ExcludedMutant));
         var gaps = DiagnosticAssertions.Summarise(
             AnalyzerRunner.OfId(diagnostics, DiagnosticIds.UnreachableMutationPoint)
         );
@@ -682,6 +682,58 @@ public class MutationCoverageAnalyzerTests
                 .That(gaps.Select(summary => summary.Line).Distinct())
                 .IsEquivalentTo([TrivialFixtureGapLine]);
             _ = await Assert.That(trivial.Select(summary => summary.Message)).Contains(DiscardedTrivialMessage);
+        }
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("false")]
+    public async Task Analyze_MutantExcludedByPolicy_IsReportedApartFromTheEquivalentOnes(string? reportTrivial)
+    {
+        const string source = """
+            namespace Fixture;
+
+            public static class Reached
+            {
+                public static int Identity(int value) => value;
+            }
+
+            public sealed class Gap
+            {
+                public int Zero() => 0 + 0;
+
+                public override string ToString() => "gap";
+            }
+            """;
+        var compilation = CompilationFactory.Create(source, ProductionAssemblyName);
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (reportTrivial is not null)
+        {
+            properties["build_property.FrameShiftReportTrivialMutants"] = reportTrivial;
+        }
+
+        var diagnostics = await RunAsync(compilation, [CreateManifest(ReachedMemberId)], properties)
+            .ConfigureAwait(false);
+        var reported = DiagnosticAssertions.Describe([
+            .. diagnostics.Where(diagnostic => diagnostic.Id is "FSH0002" or "FSH0008"),
+        ]);
+
+        if (reportTrivial is not null)
+        {
+            _ = await Assert.That(diagnostics.Where(d => d.Id is "FSH0002" or "FSH0008")).IsEmpty();
+
+            return;
+        }
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert
+                .That(reported)
+                .Contains("'+ => -' cannot change observable behaviour (the mutated expression folds");
+            _ = await Assert
+                .That(reported)
+                .Contains("is excluded by policy (the containing member is a well known infrastructure member)");
+            _ = await Assert.That(diagnostics.Count(diagnostic => diagnostic.Id is "FSH0008")).IsGreaterThan(0);
         }
     }
 
@@ -730,8 +782,8 @@ public class MutationCoverageAnalyzerTests
 
         using (Assert.Multiple())
         {
-            _ = await Assert.That(AnalyzerRunner.OfId(reported, DiagnosticIds.TrivialMutant)).Count().IsEqualTo(5);
-            _ = await Assert.That(AnalyzerRunner.OfId(suppressed, DiagnosticIds.TrivialMutant)).IsEmpty();
+            _ = await Assert.That(AnalyzerRunner.OfId(reported, DiagnosticIds.ExcludedMutant)).Count().IsEqualTo(5);
+            _ = await Assert.That(AnalyzerRunner.Trivial(suppressed)).IsEmpty();
             _ = await Assert
                 .That(Describe(suppressed, DiagnosticIds.UnreachableMutationPoint))
                 .IsEqualTo(Describe(reported, DiagnosticIds.UnreachableMutationPoint));
@@ -1021,7 +1073,7 @@ public class MutationCoverageAnalyzerTests
         var manifest = CreateTestManifest((IgnoreTestId, SingleCaseCount, [IgnoreMemberId]));
 
         var diagnostics = await RunAsync(compilation, [manifest]).ConfigureAwait(false);
-        var trivial = DiagnosticAssertions.Summarise(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant));
+        var trivial = DiagnosticAssertions.Summarise(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.ExcludedMutant));
 
         using (Assert.Multiple())
         {
@@ -1093,7 +1145,7 @@ public class MutationCoverageAnalyzerTests
                 .That(DiagnosticAssertions.Describe(problems))
                 .Contains("the content of the additional file is not available to the analyzer");
             _ = await Assert.That(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.UnreachableMutationPoint)).IsEmpty();
-            _ = await Assert.That(AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant)).IsEmpty();
+            _ = await Assert.That(AnalyzerRunner.Trivial(diagnostics)).IsEmpty();
         }
     }
 

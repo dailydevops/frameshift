@@ -46,4 +46,10 @@ internal static class DiagnosticIds
     /// test without a behavioral assertion.
     /// </summary>
     public const string ReachabilityOnlyMutationPoint = "FSH0007";
+
+    /// <summary>
+    /// <c>FSH0008</c>: a mutant is excluded by policy. A test may be able to kill it, so this claims no
+    /// equivalence, unlike <see cref="TrivialMutant" />.
+    /// </summary>
+    public const string ExcludedMutant = "FSH0008";
 }

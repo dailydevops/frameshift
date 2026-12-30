@@ -100,6 +100,14 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
+    /// Keeps the diagnostics of trivial mutants, both the proven and the excluded ones.
+    /// </summary>
+    /// <param name="diagnostics">The diagnostics to filter.</param>
+    /// <returns>The <c>FSH0002</c> and <c>FSH0008</c> diagnostics, possibly empty.</returns>
+    public static ImmutableArray<Diagnostic> Trivial(ImmutableArray<Diagnostic> diagnostics) =>
+        [.. OfId(diagnostics, "FSH0002"), .. OfId(diagnostics, "FSH0008")];
+
+    /// <summary>
     /// Keeps the diagnostics with the given identifier.
     /// </summary>
     /// <param name="diagnostics">The diagnostics to filter.</param>

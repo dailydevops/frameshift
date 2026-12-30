@@ -315,16 +315,17 @@ internal sealed class SwitchedExecution : IDisposable
 
         foreach (var (mutation, tree) in mutations)
         {
-            var reason = EquivalentMutants.GetReason(
+            // Only a proof spares the test host run: a mutant excluded by policy may well be killed.
+            var verdict = EquivalenceClassifier.Classify(
                 mutation,
                 compilation.GetSemanticModel(tree),
-                unreachableCode,
-                cancellationToken
+                cancellationToken,
+                unreachableCode
             );
 
-            if (reason is not null)
+            if (verdict.IsProvablyEquivalent)
             {
-                equivalent.Add(mutation, reason);
+                equivalent.Add(mutation, verdict.Reason!);
             }
         }
 

@@ -92,7 +92,8 @@ next to every other compiler diagnostic.
   would not even build is never reported.
 - Mutants that cannot change observable behaviour are recognised and reported separately
   (`FSH0002`), each with the reason why - for example that the mutated expression folds to the same
-  constant, or that the mutated value is never consumed.
+  constant. Mutants excluded by policy, which a test may well kill, are reported apart from them
+  (`FSH0008`), for example those in `ToString`.
 - Test discovery for TUnit, xUnit v2, xUnit v3, NUnit and MSTest - five adapters, one per framework
   version, each staying silent on compilations that are not its own. All five are detected by the same
   rule: the version's well-known test attribute resolves, or one of its assemblies is referenced.
@@ -302,7 +303,7 @@ flowchart TD
         I --> J["Verify each mutant<br/>still compiles"]
         J --> K["Classify trivial mutants"]
         K --> M["Aggregate the case counts of<br/>the tests reaching the member"]
-        M --> L["FSH0001 / FSH0002 / FSH0003 / FSH0006"]
+        M --> L["FSH0001 / FSH0002 / FSH0003 / FSH0006 / FSH0008"]
     end
 ```
 
@@ -319,7 +320,7 @@ via `-p:Name=Value`.
 | `FrameShiftEnabled`                     | `true`                                                                                                                                                                                    | Runs the analysis at all. `false` disables the analyzers and the manifest generator for the project.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `FrameShiftVerifyMutantCompilation`     | `true`                                                                                                                                                                                    | Compiles every mutant before it is reported. `false` skips the verification and reports mutants that may not build.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `FrameShiftMaxMutantsPerMember`         | `64`                                                                                                                                                                                      | Caps the mutants considered for a single member. Values below `1` are clamped to `1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `FrameShiftReportTrivialMutants`        | `true`                                                                                                                                                                                    | Reports mutants without observable effect as `FSH0002`. `false` keeps them out of the build log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `FrameShiftReportTrivialMutants`        | `true`                                                                                                                                                                                    | Reports equivalent mutants as `FSH0002` and those excluded by policy as `FSH0008`. `false` hides both.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `FrameShiftEnableRegexPatternMutations` | `true`                                                                                                                                                                                    | Runs the eight operators of the regular-expression pattern family - anchors, quantifiers, groups, alternation, character classes, escapes, lookaround, backreferences. `false` switches the family off and leaves every other operator untouched, including the `RegexOptions` one of the culture-sensitivity family. Use it when the pattern mutants of a pattern-heavy project crowd out the mutation points of the surrounding code: the family is skipped before `FrameShiftMaxMutantsPerMember` is consulted, so the budget of a member is then spent on its other mutation points. |
 | `FrameShiftSuppressSetupWarning`        | `false`                                                                                                                                                                                   | Silences the `FSH0005` setup warning, for example for a project that is deliberately not covered, or while the manifest of the first pass does not exist yet.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `FrameShiftIsTestProject`               | _(unset)_                                                                                                                                                                                 | Set to `true` to mark a project as a test project, which suppresses `FSH0005` for it. Read only by the targets, never by the analyzers. `$(IsTestProject)` and `$(IsTestingPlatformApplication)` have the same effect.                                                                                                                                                                                                                                                                                                                                                                   |
@@ -340,6 +341,7 @@ dotnet_diagnostic.FSH0001.severity = error
 
 # Hide the informational mutants.
 dotnet_diagnostic.FSH0002.severity = none
+dotnet_diagnostic.FSH0008.severity = none
 
 # Treat a mutation point that only one test case reaches as a warning.
 dotnet_diagnostic.FSH0006.severity = warning
@@ -355,6 +357,7 @@ dotnet_diagnostic.FSH0006.severity = warning
 | [FSH0004](../../docs/rules/FSH0004.md) | Info             | A test method does not reference any production member.                                          |
 | [FSH0005](../../docs/rules/FSH0005.md) | MSBuild warning  | The project has no test-surface manifest, so the analysis cannot do anything.                    |
 | [FSH0006](../../docs/rules/FSH0006.md) | Info             | A mutation point is reached, but by tests contributing a single input combination in total.      |
+| [FSH0008](../../docs/rules/FSH0008.md) | Info             | The mutant is excluded by policy, although a test may be able to kill it.                       |
 
 ## Limitations
 
@@ -382,7 +385,7 @@ dotnet_diagnostic.FSH0006.severity = warning
   `false`, or `FrameShiftWriteTestSurfaceManifest` to `false`, if that cost is not wanted.
 - The regular-expression pattern family covers the _structure_ of a pattern - anchors, quantifiers,
   groups, alternation, character classes, escapes, lookaround and backreferences. Equivalence between
-  two patterns is not proven, beyond the narrow quantifier-shorthand equivalence `FSH0002` recognises:
+  two patterns is not proven, beyond the narrow quantifier-shorthand equivalence `FSH0008` recognises:
   two patterns that happen to match the same language are otherwise reported as a gap rather than
   dismissed, in the same conservative direction as every other classification. A pattern is also only
   recognised where it is written as a literal at the call site; one handed over through a variable or a

@@ -55,6 +55,20 @@ public class EquivalenceVerdictTests
     }
 
     [Test]
+    public async Task Excluded_Reason_IsTrivialWithoutClaimingEquivalence()
+    {
+        var verdict = EquivalenceVerdict.Excluded(Reason);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(verdict.IsTrivial).IsTrue();
+            _ = await Assert.That(verdict.IsExcludedByPolicy).IsTrue();
+            _ = await Assert.That(verdict.IsProvablyEquivalent).IsFalse();
+            _ = await Assert.That(EquivalenceVerdict.Trivial(Reason).IsProvablyEquivalent).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task ToString_VerdictIsTrivial_IsTheReason()
     {
         var verdict = EquivalenceVerdict.Trivial(Reason);

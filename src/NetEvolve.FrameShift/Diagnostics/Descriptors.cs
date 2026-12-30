@@ -25,6 +25,14 @@ internal static class Descriptors
         defaultSeverity: DiagnosticSeverity.Info
     );
 
+    private static readonly DiagnosticDescriptor _excludedMutant = Create(
+        id: DiagnosticIds.ExcludedMutant,
+        title: "Mutant excluded by policy",
+        messageFormat: "Mutation '{0}' is excluded by policy ({1})",
+        description: "The mutant is not reported as a testing gap by policy. It is not proven equivalent, so a test may be able to kill it.",
+        defaultSeverity: DiagnosticSeverity.Info
+    );
+
     private static readonly DiagnosticDescriptor _invalidTestSurfaceManifest = Create(
         id: DiagnosticIds.InvalidTestSurfaceManifest,
         title: "Test-surface manifest is missing or malformed",
@@ -75,6 +83,11 @@ internal static class Descriptors
     /// Gets the descriptor for <see cref="DiagnosticIds.TrivialMutant" /> (<c>FSH0002</c>).
     /// </summary>
     public static DiagnosticDescriptor TrivialMutant => _trivialMutant;
+
+    /// <summary>
+    /// Gets the descriptor for <see cref="DiagnosticIds.ExcludedMutant" /> (<c>FSH0008</c>).
+    /// </summary>
+    public static DiagnosticDescriptor ExcludedMutant => _excludedMutant;
 
     /// <summary>
     /// Gets the descriptor for <see cref="DiagnosticIds.InvalidTestSurfaceManifest" /> (<c>FSH0003</c>).

@@ -105,7 +105,7 @@ internal sealed class FrameShiftOptions
     public int MaxMutantsPerMember { get; }
 
     /// <summary>
-    /// Gets a value indicating whether mutants without observable effect are reported.
+    /// Gets a value indicating whether equivalent and excluded mutants are reported.
     /// </summary>
     public bool ReportTrivialMutants { get; }
 

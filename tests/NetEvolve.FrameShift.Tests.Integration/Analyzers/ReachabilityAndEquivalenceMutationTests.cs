@@ -1108,7 +1108,7 @@ public class ReachabilityAndEquivalenceMutationTests
     /// <returns>The described trivial mutants, or <see cref="NoGaps" /> when there is none.</returns>
     private static string Trivial(ImmutableArray<Diagnostic> diagnostics)
     {
-        var trivial = AnalyzerRunner.OfId(diagnostics, DiagnosticIds.TrivialMutant);
+        var trivial = AnalyzerRunner.Trivial(diagnostics);
 
         return trivial.IsEmpty
             ? NoGaps
@@ -1134,18 +1134,25 @@ public class ReachabilityAndEquivalenceMutationTests
 
     /// <summary>
     /// Builds the described trivial mutant, spelling out the message
-    /// <see cref="Descriptors.TrivialMutant" /> formats.
+    /// <see cref="Descriptors.TrivialMutant" /> or <see cref="Descriptors.ExcludedMutant" />
+    /// formats.
     /// </summary>
     /// <param name="line">The 1-based line the mutant is reported on.</param>
     /// <param name="displayName">The display name of the mutation.</param>
     /// <param name="reason">The reason clause the classifier attached.</param>
     /// <returns>The described trivial mutant.</returns>
     private static string TrivialEntry(int line, string displayName, string reason) =>
-        Entry(
-            DiagnosticIds.TrivialMutant,
-            line,
-            "Mutation '" + displayName + "' cannot change observable behaviour (" + reason + ")"
-        );
+        reason is ConstantFoldingReason or UnreachableStatementReason
+            ? Entry(
+                DiagnosticIds.TrivialMutant,
+                line,
+                "Mutation '" + displayName + "' cannot change observable behaviour (" + reason + ")"
+            )
+            : Entry(
+                DiagnosticIds.ExcludedMutant,
+                line,
+                "Mutation '" + displayName + "' is excluded by policy (" + reason + ")"
+            );
 
     /// <summary>
     /// Builds the expectation of a set of gaps that all sit on <paramref name="line" />, spelling out the

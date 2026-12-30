@@ -29,7 +29,7 @@ using NetEvolve.FrameShift.TestSurface;
 /// syntax tree once: each candidate mutation is verified to still compile, classified as trivial or
 /// meaningful, and finally attributed to its enclosing member. A meaningful mutant inside an
 /// unreachable member is a testing gap (<c>FSH0001</c>), a mutant that cannot change observable
-/// behaviour is informational (<c>FSH0002</c>), a manifest that cannot be used is reported as
+/// behaviour is informational (<c>FSH0002</c>), as is one excluded by policy (<c>FSH0008</c>), a manifest that cannot be used is reported as
 /// such (<c>FSH0003</c>), and a meaningful mutant inside a member that a single test case reaches is a
 /// weak-test-data hint (<c>FSH0006</c>).
 /// </para>
@@ -39,11 +39,11 @@ using NetEvolve.FrameShift.TestSurface;
 /// <list type="number">
 /// <item>
 /// <description>
-/// A mutant that cannot change observable behaviour reports <c>FSH0002</c> and nothing else. No test
+/// A trivial mutant reports <c>FSH0002</c> or <c>FSH0008</c> and nothing else. No test
 /// data can ever distinguish it from the original code, so counting the test cases that reach it would
 /// only add noise to a finding that is not a gap in the first place. This is independent of
 /// <see cref="FrameShiftOptions.ReportTrivialMutants" />: suppressing the informational
-/// <c>FSH0002</c> output must not turn the very same mutant into an <c>FSH0006</c> hint.
+/// <c>FSH0002</c> and <c>FSH0008</c> output must not turn the very same mutant into an <c>FSH0006</c> hint.
 /// </description>
 /// </item>
 /// <item>
@@ -91,6 +91,7 @@ public sealed class MutationCoverageAnalyzer : DiagnosticAnalyzer
     [
         Descriptors.UnreachableMutationPoint,
         Descriptors.TrivialMutant,
+        Descriptors.ExcludedMutant,
         Descriptors.InvalidTestSurfaceManifest,
         Descriptors.SingleTestCaseMutationPoint,
         Descriptors.ReachabilityOnlyMutationPoint,
@@ -98,7 +99,7 @@ public sealed class MutationCoverageAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Gets the diagnostics this analyzer can report, which are <c>FSH0001</c>, <c>FSH0002</c>,
-    /// <c>FSH0003</c>, <c>FSH0006</c> and <c>FSH0007</c>.
+    /// <c>FSH0003</c>, <c>FSH0006</c>, <c>FSH0007</c> and <c>FSH0008</c>.
     /// </summary>
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => _supportedDiagnostics;
 
@@ -290,7 +291,7 @@ public sealed class MutationCoverageAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(
                     Diagnostic.Create(
-                        Descriptors.TrivialMutant,
+                        verdict.IsExcludedByPolicy ? Descriptors.ExcludedMutant : Descriptors.TrivialMutant,
                         mutation.Location,
                         mutation.DisplayName,
                         verdict.Reason
@@ -298,7 +299,7 @@ public sealed class MutationCoverageAnalyzer : DiagnosticAnalyzer
                 );
             }
 
-            // A mutant that cannot change observable behaviour is not made interesting by weak test
+            // A trivial mutant is not made interesting by weak test
             // data, so the single-test-case hint is suppressed here as well, whether or not the
             // informational diagnostic above was reported.
             return;
