@@ -374,17 +374,26 @@ public class MutationExecutionCliEquivalenceTests
                 CancellationToken.None
             );
 
-            return await MutationExecutionEngine
-                .RunViaTestHostAsync(
-                    compilation,
-                    mutations,
-                    tree,
-                    _directory.FullName,
-                    ProductionAssemblyFileName,
-                    TestHostAssemblyFileName,
-                    MutantTimeout
-                )
-                .ConfigureAwait(false);
+            var results = new List<MutantExecutionResult>();
+
+            foreach (var mutation in mutations)
+            {
+                results.Add(
+                    await MutationExecutionEngine
+                        .ExecuteViaTestHostAsync(
+                            compilation,
+                            mutation,
+                            tree,
+                            _directory.FullName,
+                            ProductionAssemblyFileName,
+                            TestHostAssemblyFileName,
+                            MutantTimeout
+                        )
+                        .ConfigureAwait(false)
+                );
+            }
+
+            return MutationScore.FromResults(results);
         }
 
         public void Dispose() => _directory.Delete(recursive: true);
