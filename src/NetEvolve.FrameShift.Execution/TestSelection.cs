@@ -11,8 +11,9 @@ using System.Globalization;
 /// </summary>
 /// <remarks>
 /// Assumes tests that do not depend on each other. A mutant reached outside a test, for example in a type
-/// initializer or a fixture, gets no selection and therefore runs the whole suite, as does every mutant the
-/// recording cannot account for.
+/// initializer, a fixture or background work, can only be killed by its selection: whether a test waits for such
+/// work cannot be told, so a selection that passes is followed by the whole suite. Without a selection, a mutant
+/// runs the whole suite straight away.
 /// </remarks>
 internal sealed class TestSelection
 {
@@ -23,7 +24,8 @@ internal sealed class TestSelection
     private TestSelection(Dictionary<int, SelectedTests> tests) => _tests = tests;
 
     /// <summary>
-    /// Returns the tests reaching a mutant, or <see langword="null" /> when it has to run the whole suite.
+    /// Returns the tests reaching a mutant, or <see langword="null" /> when it has to run the whole suite
+    /// straight away.
     /// </summary>
     public SelectedTests? Find(int id) => _tests.GetValueOrDefault(id);
 
@@ -67,17 +69,19 @@ internal sealed class TestSelection
                 return Unavailable("the record of the reached mutants is incomplete");
             }
 
-            // Reached by the suite or by a process that cannot be attributed to a test: run everything.
+            // Reached outside a test or by a process that cannot be attributed to one: a pass proves nothing.
             var full = new HashSet<int>(lost);
             full.UnionWith(runs.SelectMany(run => run.Outside));
-            var selection = Select(ids.Where(id => !full.Contains(id)), runs);
+            var selection = Select(ids, full, runs);
+            var complete = selection._tests.Values.Count(tests => tests.Complete);
 
             return (
                 selection,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{tests.Count} test(s) recorded one at a time; {selection._tests.Count} switched mutant(s) run "
-                        + $"only the tests that reach them, {ids.Length - selection._tests.Count} run the full suite."
+                    $"{tests.Count} test(s) recorded one at a time; {complete} switched mutant(s) run only the "
+                        + $"tests that reach them, {selection._tests.Count - complete} run those first and the full "
+                        + $"suite unless one fails, {ids.Length - selection._tests.Count} run the full suite."
                 )
             );
         }
@@ -150,7 +154,7 @@ internal sealed class TestSelection
         return runs;
     }
 
-    private static TestSelection Select(IEnumerable<int> ids, IReadOnlyList<TestRecord> runs)
+    private static TestSelection Select(int[] ids, HashSet<int> full, IReadOnlyList<TestRecord> runs)
     {
         var selected = new Dictionary<int, SelectedTests>();
 
@@ -158,13 +162,17 @@ internal sealed class TestSelection
         {
             var reaching = runs.Where(run => run.Reached.Contains(id)).OrderBy(run => run.Duration).ToList();
 
-            if (reaching.Count > 0)
+            var complete = !full.Contains(id);
+
+            // ponytail: running most of the suite twice costs more than a kill saves; tune the half if measured.
+            if (reaching.Count > 0 && (complete || reaching.Count * 2 <= runs.Count))
             {
                 selected.Add(
                     id,
                     new SelectedTests(
                         [.. reaching.Select(run => run.Test)],
-                        TimeSpan.FromTicks(reaching.Sum(run => run.Elapsed.Ticks))
+                        TimeSpan.FromTicks(reaching.Sum(run => run.Elapsed.Ticks)),
+                        complete
                     )
                 );
             }

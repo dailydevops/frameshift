@@ -33,6 +33,18 @@ public class TestSelectionTests
             public static int Threaded(int a) => a + 7;
 
             public static int Row(int a) => a + 9;
+
+            public static async System.Threading.Tasks.Task<int> Continued(int a)
+            {
+                await System.Threading.Tasks.Task.Delay(1).ConfigureAwait(false);
+                return a + 11;
+            }
+
+            public static int Pooled(int a) => a + 13;
+
+            public static int Ignored(int a) => a + 15;
+
+            public static int Loaded(int a) => a + 17;
         }
         """;
 
@@ -45,6 +57,12 @@ public class TestSelectionTests
 
         public sealed class Suite
         {
+            private static int _loaded;
+
+            // Runs in every host before any test is listed.
+            [System.Runtime.CompilerServices.ModuleInitializer]
+            internal static void Load() => _loaded = Subject.Loaded(1);
+
             public Suite() => Check(Subject.ForFixture(3) > 0);
 
             public void Slow() { System.Threading.Thread.Sleep(500); Check(Subject.Weak(5) > 0); }
@@ -68,11 +86,25 @@ public class TestSelectionTests
                 Check(result == 8);
             }
 
+            public async Task Continues() => Check(await Subject.Continued(1) == 12);
+
+            public async Task Pools() => Check(await Task.Run(() => Subject.Pooled(1)) == 14);
+
+            // Waits for the work, but never looks at its result.
+            public void Ignores()
+            {
+                using var done = new System.Threading.ManualResetEventSlim();
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => { Subject.Ignored(1); done.Set(); });
+                done.Wait();
+            }
+
+            public void Discovered() => Check(_loaded == 18);
+
             private static void Check(bool condition) { if (!condition) throw new Exception("failed"); }
         }
         """;
 
-    private const int Tests = 7;
+    private const int Tests = 11;
 
     [Test]
     public async Task ExecuteAsync_SwitchedMutants_RunOnlyTheTestsReachingThemAndKeepTheirVerdicts()
@@ -89,9 +121,14 @@ public class TestSelectionTests
 
         using (Assert.Multiple())
         {
-            _ = await Assert.That(output.ToString()).Contains($"{Tests} test(s) recorded one at a time;");
+            _ = await Assert
+                .That(output.ToString())
+                .Contains(
+                    $"{Tests} test(s) recorded one at a time; 28 switched mutant(s) run only the "
+                        + "tests that reach them, 32 run those first and the full suite unless one fails, 12 run the full suite."
+                );
             _ = await Assert.That(runs.Where(run => run.Expected != run.Actual)).IsEmpty();
-            // One of seven tests reaches the mutated member: exactly that one runs.
+            // One of eleven tests reaches the mutated member: exactly that one runs.
             await AssertRunsAsync(runs, "a + 1", ["One"]).ConfigureAwait(false);
             // A test with parameters, whose method the host names together with them.
             await AssertRunsAsync(runs, "a + 9", ["Rows"]).ConfigureAwait(false);
@@ -104,10 +141,9 @@ public class TestSelectionTests
     }
 
     [Test]
-    [Arguments("value * 10")] // Reached through a static initializer.
     [Arguments("a * 2")] // Reached through the fixture.
-    [Arguments("a + 7")] // Reached on a thread of its own, which cannot be told from either.
-    public async Task ExecuteAsync_MutantReachedOutsideATest_RunsTheFullSuite(string original)
+    [Arguments("a + 17")] // Reached while the tests are listed.
+    public async Task ExecuteAsync_MutantReachedOutsideATestByMostTests_RunsTheFullSuite(string original)
     {
         using var fixture = await PlatformHostFixture.CreateAsync(Production, Suite).ConfigureAwait(false);
         var options = fixture.ParseOptions();
@@ -127,6 +163,42 @@ public class TestSelectionTests
             _ = await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false);
 
             _ = await Assert.That(fixture.TakeStartedTests().Distinct(StringComparer.Ordinal).Count()).IsEqualTo(Tests);
+        }
+    }
+
+    [Test]
+    [Arguments("value * 10", "Static")] // In a type initializer.
+    [Arguments("a + 11", "Continues")] // After an await of the production code.
+    [Arguments("a + 13", "Pools")] // On the thread pool.
+    [Arguments("a + 7", "Threads")] // On a thread of its own.
+    [Arguments("a + 15", "Ignores")] // In background work whose result no test looks at.
+    public async Task ExecuteAsync_MutantReachedOutsideATestByFewTests_RunsThemFirstAndSurvivesOnlyTheFullSuite(
+        string original,
+        string test
+    )
+    {
+        using var fixture = await PlatformHostFixture.CreateAsync(Production, Suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        var mutants = fixture
+            .Mutations.Where(m => string.Equals(m.Mutation.Original.ToString(), original, StringComparison.Ordinal))
+            .ToList();
+
+        _ = await Assert.That(mutants).IsNotEmpty();
+
+        foreach (var (mutation, tree) in mutants)
+        {
+            _ = fixture.TakeStartedTests();
+            var result = await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false);
+            var started = fixture.TakeStartedTests();
+
+            _ = await Assert.That(started[0]).IsEqualTo(test);
+
+            // The reaching test alone for a kill; it and then the whole suite otherwise.
+            _ = await Assert.That(started.Length).IsEqualTo(result.Verdict == MutantVerdict.Killed ? 1 : 1 + Tests);
         }
     }
 

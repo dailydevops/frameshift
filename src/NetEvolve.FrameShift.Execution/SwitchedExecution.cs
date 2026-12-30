@@ -16,7 +16,8 @@ using NetEvolve.FrameShift.Mutations;
 /// value never differed from the original's in it.
 /// </summary>
 /// <remarks>
-/// A switched mutant runs only the tests reaching it when <see cref="TestSelection" /> knows them.
+/// A switched mutant runs the tests reaching it first, or only those, when <see cref="TestSelection" /> knows
+/// them.
 /// The workspaces holding the schemata assembly are reused, at most one per concurrent caller. Disposing
 /// removes them, so it must not happen while a mutant is still executing.
 /// </remarks>
@@ -212,8 +213,8 @@ internal sealed class SwitchedExecution : IDisposable
     }
 
     /// <summary>
-    /// Runs a switched mutant: against the tests that reach it when those are known and give a result, against
-    /// the whole suite otherwise.
+    /// Runs a switched mutant: against the tests that reach it when those are known, and against the whole suite
+    /// when they give no result.
     /// </summary>
     private async Task<MutantExecutionResult> ExecuteSwitchedAsync(
         Mutation mutation,
