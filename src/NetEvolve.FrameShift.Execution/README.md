@@ -106,6 +106,20 @@ frameshift --test-output tests/Calculator.Tests/bin/Debug/net10.0 `
     --source src/Calculator/obj/Debug/net10.0/Calculator.GlobalUsings.g.cs
 ```
 
+### Restricting a run to a few files
+
+To mutate only some files, keep every `--source` argument and add `--mutate` for each file to mutate:
+
+```powershell
+frameshift --test-output tests/Calculator.Tests/bin/Debug/net10.0 `
+    --production-dll Calculator.dll --test-dll Calculator.Tests.dll @sources `
+    --mutate src/Calculator/Rates.cs
+```
+
+The same assembly is built, so a mutant of a named file is the one a full run produces. The files are
+compared by their full path, and a `--mutate` file that is not among the `--source` files ends the run
+with a usage error. The mutation score and the reports cover the mutated files only.
+
 ### Unsupported test projects
 
 The test assembly has to execute the tests when started with `dotnet exec`. A test project without a runner of its
@@ -122,7 +136,7 @@ the test host against it. If that build does not compile, or the test host fails
 and no report are produced, and the exit code is `1`.
 
 ```text
-Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--mutate <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -133,6 +147,9 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            xUnit v2 and other projects without a runner of their own are rejected.
   --source              A production source file to compile and generate mutations from.
                            Repeatable; pass every source file of the production assembly.
+  --mutate              A --source file to generate mutations from. Repeatable. The other
+                           --source files are then only compiled. Without it every --source
+                           file is mutated.
   --timeout-seconds    The longest one test host run may take before it is killed. The unmutated
                            baseline gets all of it and aborts the run beyond it. A mutant gets
                            10 seconds plus 5 times the baseline duration, never more than this,

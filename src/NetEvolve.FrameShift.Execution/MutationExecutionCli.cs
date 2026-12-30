@@ -11,7 +11,7 @@ using NetEvolve.FrameShift.Mutations;
 
 /// <summary>
 /// The runnable core of the execution CLI: recompile the given production source files, generate every
-/// candidate mutation of them, and run each one through <see cref="SwitchedExecution" /> against the given,
+/// candidate mutation of those to mutate, and run each one through <see cref="SwitchedExecution" /> against the given,
 /// already-built test project.
 /// </summary>
 /// <remarks>
@@ -63,10 +63,13 @@ internal static class MutationExecutionCli
         }
 
         var baselineDuration = Stopwatch.GetElapsedTime(baselineStart);
-        var mutations = CreateMutations(compilation, sourceTrees);
+        var mutations = CreateMutations(
+            compilation,
+            sourceTrees.Where(tree => options.MutatedFilePaths.Contains(tree.FilePath, StringComparer.Ordinal))
+        );
 
         var mutantTimeout = DeriveMutantTimeout(options.Timeout, baselineDuration);
-        await ReportPlanAsync(output, mutations.Length, options.SourceFilePaths.Length, mutantTimeout)
+        await ReportPlanAsync(output, mutations.Length, options.MutatedFilePaths.Length, mutantTimeout)
             .ConfigureAwait(false);
 
         using var failFast = await FailFast
@@ -449,7 +452,7 @@ internal static class MutationExecutionCli
 
     private static ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> CreateMutations(
         CSharpCompilation compilation,
-        ImmutableArray<SyntaxTree> sourceTrees
+        IEnumerable<SyntaxTree> sourceTrees
     )
     {
         var mutations = ImmutableArray.CreateBuilder<(Mutation, SyntaxTree)>();

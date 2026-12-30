@@ -7,8 +7,8 @@ using System.Linq;
 
 /// <summary>
 /// The parsed command-line invocation of the execution CLI: which already-built test project to run
-/// mutants against, which file inside it is the production assembly, and which source files to
-/// recompile and mutate.
+/// mutants against, which file inside it is the production assembly, which source files to recompile and
+/// which of them to mutate.
 /// </summary>
 internal sealed class ExecutionCliOptions
 {
@@ -16,6 +16,7 @@ internal sealed class ExecutionCliOptions
     private const string ProductionAssemblyFlag = "--production-dll";
     private const string TestAssemblyFlag = "--test-dll";
     private const string SourceFlag = "--source";
+    private const string MutateFlag = "--mutate";
     private const string TestArgumentFlag = "--test-arg";
     private const string TimeoutFlag = "--timeout-seconds";
     private const string WorkersFlag = "--workers";
@@ -33,6 +34,7 @@ internal sealed class ExecutionCliOptions
         string productionAssemblyFileName,
         string testAssemblyFileName,
         ImmutableArray<string> sourceFilePaths,
+        ImmutableArray<string> mutatedFilePaths,
         TimeSpan timeout,
         int workers,
         ImmutableArray<string> testArguments,
@@ -44,6 +46,7 @@ internal sealed class ExecutionCliOptions
         ProductionAssemblyFileName = productionAssemblyFileName;
         TestAssemblyFileName = testAssemblyFileName;
         SourceFilePaths = sourceFilePaths;
+        MutatedFilePaths = mutatedFilePaths;
         Timeout = timeout;
         Workers = workers;
         TestArguments = testArguments;
@@ -69,9 +72,15 @@ internal sealed class ExecutionCliOptions
     public string TestAssemblyFileName { get; }
 
     /// <summary>
-    /// Gets the production source files to recompile and generate mutations from.
+    /// Gets the production source files to recompile.
     /// </summary>
     public ImmutableArray<string> SourceFilePaths { get; }
+
+    /// <summary>
+    /// Gets the files of <see cref="SourceFilePaths" /> to generate mutations from, spelled as there: those
+    /// named by <c>--mutate</c>, or all of them without that flag.
+    /// </summary>
+    public ImmutableArray<string> MutatedFilePaths { get; }
 
     /// <summary>
     /// Gets the time to wait for the test host of a single mutant before it is killed.
@@ -118,7 +127,7 @@ internal sealed class ExecutionCliOptions
     /// The usage text printed on a parse failure or an explicit <c>--help</c>.
     /// </summary>
     public static string Usage => $"""
-        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
+        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{MutateFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
 
           {TestOutputFlag}         The build output directory of the test project (contains the test
                                    assembly, the production assembly and every dependency of both).
@@ -129,6 +138,9 @@ internal sealed class ExecutionCliOptions
                                    xUnit v2 and other projects without a runner of their own are rejected.
           {SourceFlag}              A production source file to compile and generate mutations from.
                                    Repeatable; pass every source file of the production assembly.
+          {MutateFlag}              A {SourceFlag} file to generate mutations from. Repeatable. The other
+                                   {SourceFlag} files are then only compiled. Without it every {SourceFlag}
+                                   file is mutated.
           {TimeoutFlag}    The longest one test host run may take before it is killed. The unmutated
                                    baseline gets all of it and aborts the run beyond it. A mutant gets
                                    10 seconds plus 5 times the baseline duration, never more than this,
@@ -178,6 +190,7 @@ internal sealed class ExecutionCliOptions
             raw.ProductionAssemblyFileName!,
             raw.TestAssemblyFileName!,
             raw.SourceFilePaths.ToImmutable(),
+            SelectMutatedFilePaths(raw),
             TimeSpan.FromSeconds(raw.TimeoutSeconds),
             raw.Workers,
             raw.TestArguments.ToImmutable(),
@@ -193,6 +206,7 @@ internal sealed class ExecutionCliOptions
         raw = new RawOptions
         {
             SourceFilePaths = ImmutableArray.CreateBuilder<string>(),
+            MutateFilePaths = ImmutableArray.CreateBuilder<string>(),
             TestArguments = ImmutableArray.CreateBuilder<string>(),
             TimeoutSeconds = DefaultTimeoutSeconds,
             Workers = Math.Max(1, Environment.ProcessorCount / 2),
@@ -238,6 +252,9 @@ internal sealed class ExecutionCliOptions
                 break;
             case SourceFlag:
                 raw.SourceFilePaths.Add(value);
+                break;
+            case MutateFlag:
+                raw.MutateFilePaths.Add(value);
                 break;
             case TestArgumentFlag:
                 raw.TestArguments.Add(value);
@@ -398,6 +415,11 @@ internal sealed class ExecutionCliOptions
             return false;
         }
 
+        if (!TryValidateMutatedFiles(raw, out error))
+        {
+            return false;
+        }
+
         if (raw.ReportFormat == ReportFormat.Html && string.IsNullOrEmpty(raw.ReportPath))
         {
             error = $"'{ReportPathFlag}' is required when '{ReportFormatFlag}' is '{HtmlReportFormatValue}'.";
@@ -408,6 +430,35 @@ internal sealed class ExecutionCliOptions
         error = null;
 
         return true;
+    }
+
+    private static bool TryValidateMutatedFiles(RawOptions raw, [NotNullWhen(false)] out string? error)
+    {
+        var sourceFilePaths = raw.SourceFilePaths.Select(Path.GetFullPath).ToHashSet(PathComparer);
+        var strayFilePath = raw.MutateFilePaths.FirstOrDefault(path =>
+            path.Length == 0 || !sourceFilePaths.Contains(Path.GetFullPath(path))
+        );
+
+        error = strayFilePath is null
+            ? null
+            : $"The file '{strayFilePath}' given to '{MutateFlag}' is not one of the '{SourceFlag}' files.";
+
+        return error is null;
+    }
+
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private static ImmutableArray<string> SelectMutatedFilePaths(RawOptions raw)
+    {
+        if (raw.MutateFilePaths.Count == 0)
+        {
+            return raw.SourceFilePaths.ToImmutable();
+        }
+
+        var mutated = raw.MutateFilePaths.Select(Path.GetFullPath).ToHashSet(PathComparer);
+
+        return [.. raw.SourceFilePaths.Where(path => mutated.Contains(Path.GetFullPath(path)))];
     }
 
     /// <summary>
@@ -423,6 +474,8 @@ internal sealed class ExecutionCliOptions
         public string? TestAssemblyFileName { get; set; }
 
         public required ImmutableArray<string>.Builder SourceFilePaths { get; init; }
+
+        public required ImmutableArray<string>.Builder MutateFilePaths { get; init; }
 
         public required ImmutableArray<string>.Builder TestArguments { get; init; }
 
