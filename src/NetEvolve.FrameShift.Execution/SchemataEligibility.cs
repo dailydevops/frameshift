@@ -212,9 +212,10 @@ internal static class SchemataEligibility
 
     /// <summary>
     /// <c>[CallerArgumentExpression]</c> makes the source text of an argument or receiver observable, which a
-    /// switch inside it changes. The copy of a mutant also joins its lines, which changes that text and the line
-    /// <c>[CallerLineNumber]</c> reports. Indexers and the <c>Add</c> methods of collection initializers take
-    /// such parameters too.
+    /// switch inside it changes. The copy of a mutant also replaces its trivia with single spaces, which changes
+    /// that text and, across lines, the line <c>[CallerLineNumber]</c> reports. Indexers, the <c>Add</c> methods
+    /// of collection initializers and collection expressions and the <c>Append</c> methods of interpolated string
+    /// handlers take such parameters too.
     /// </summary>
     private static bool ObservesSourceText(SyntaxNode target, SemanticModel model)
     {
@@ -232,18 +233,21 @@ internal static class SchemataEligibility
                         or ImplicitElementAccessSyntax
             );
 
-        // An element of a collection initializer is itself the argument of its Add call.
+        // An element or interpolation is itself the argument of a call that has no syntax of its own.
         if (
             enclosing.Any(call => HasCallerParameter(call!, model, "CallerArgumentExpressionAttribute"))
             || target
                 .AncestorsAndSelf()
-                .Any(node => AddHasCallerParameter(node, model, "CallerArgumentExpressionAttribute"))
+                .Any(node => HiddenCallHasCallerParameter(node, model, "CallerArgumentExpressionAttribute"))
         )
         {
             return true;
         }
 
-        return target.ToString().Contains('\n', StringComparison.Ordinal)
+        return target
+                .WithoutTrivia()
+                .DescendantTrivia()
+                .Any(trivia => !string.Equals(trivia.ToString(), " ", StringComparison.Ordinal))
             && target
                 .DescendantNodesAndSelf()
                 .Any(node =>
@@ -259,18 +263,48 @@ internal static class SchemataEligibility
                             || HasCallerParameter(node, model, "CallerLineNumberAttribute")
                         )
                     )
-                    || AddHasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
-                    || AddHasCallerParameter(node, model, "CallerLineNumberAttribute")
+                    || HiddenCallHasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
+                    || HiddenCallHasCallerParameter(node, model, "CallerLineNumberAttribute")
                 );
     }
 
     private static bool HasCallerParameter(SyntaxNode call, SemanticModel model, string attributeName) =>
         HasCallerParameter(model.GetSymbolInfo(call).Symbol, attributeName);
 
-    private static bool AddHasCallerParameter(SyntaxNode node, SemanticModel model, string attributeName) =>
-        node is ExpressionSyntax element
-        && element.Parent.IsKind(SyntaxKind.CollectionInitializerExpression)
-        && HasCallerParameter(model.GetCollectionInitializerSymbolInfo(element).Symbol, attributeName);
+    private static bool HiddenCallHasCallerParameter(SyntaxNode node, SemanticModel model, string attributeName) =>
+        node switch
+        {
+            // No API names the Add method a collection expression calls, so any of its type counts.
+            CollectionElementSyntax { Parent: CollectionExpressionSyntax collection } => model
+                .GetOperation(collection)
+                ?.Type
+                is { } type
+                && model
+                    .LookupSymbols(collection.SpanStart, type, "Add", includeReducedExtensionMethods: true)
+                    .Any(add => HasCallerParameter(add, attributeName)),
+            InterpolationSyntax { Parent: { } text } => HandlerAppends(model.GetOperation(text))
+                .Any(append => HasCallerParameter(append.TargetMethod, attributeName)),
+            ExpressionSyntax element when element.Parent.IsKind(SyntaxKind.CollectionInitializerExpression) =>
+                HasCallerParameter(model.GetCollectionInitializerSymbolInfo(element).Symbol, attributeName),
+            _ => false,
+        };
+
+    // The append calls of the handler an interpolated string is converted to; none for a plain string.
+    private static IEnumerable<IInvocationOperation> HandlerAppends(IOperation? operation)
+    {
+        while (operation is not null and not IInterpolatedStringHandlerCreationOperation)
+        {
+            operation = operation.Parent;
+        }
+
+        return operation is IInterpolatedStringHandlerCreationOperation creation
+            ? creation
+                .Content.DescendantsAndSelf()
+                .OfType<IInterpolatedStringAppendOperation>()
+                .Select(append => append.AppendCall)
+                .OfType<IInvocationOperation>()
+            : [];
+    }
 
     private static bool HasCallerParameter(ISymbol? called, string attributeName) =>
         called switch
