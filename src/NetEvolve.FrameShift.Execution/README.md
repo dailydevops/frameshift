@@ -156,7 +156,8 @@ Most mutants are compiled together into one assembly, in which the environment v
 `FRAMESHIFT_ACTIVE_MUTANT` selects at most one of them; `frameshift` sets it for every test host and also writes the
 mutant into the copy of the assembly that host runs against, so that a child process with a cleared or replaced
 environment runs the same mutant. Mutants that cannot be switched without changing their behavior, for example in
-constants, expression trees or where `[CallerArgumentExpression]` observes the source text, are built on their own,
+constants, expression trees or where `[CallerArgumentExpression]` observes the source text of an argument or
+extension receiver, are built on their own,
 each with a fresh copy of the test output. The output tells how
 many mutants took which path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
 
@@ -287,7 +288,7 @@ progress line names the reason:
 ```
 
 This covers mutants that are syntactically identical to the original, that fold to the same constant outside
-of an argument list, a collection initializer or expression and an interpolation hole, or that sit in an already
+of an argument list, a receiver, a collection initializer or expression and an interpolation hole, or that sit in an already
 unreachable statement. It uses the classifier behind
 [FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md), but that rule's other
 reasons describe mutants which are not worth a diagnostic although a test can still kill them, so those are

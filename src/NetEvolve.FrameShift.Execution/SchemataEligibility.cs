@@ -236,6 +236,7 @@ internal static class SchemataEligibility
         // An element or interpolation is itself the argument of a call that has no syntax of its own.
         if (
             enclosing.Any(call => HasCallerParameter(call!, model, "CallerArgumentExpressionAttribute"))
+            || IsCapturedConditionalReceiver(target, model)
             || target
                 .AncestorsAndSelf()
                 .Any(node => HiddenCallHasCallerParameter(node, model, "CallerArgumentExpressionAttribute"))
@@ -267,6 +268,23 @@ internal static class SchemataEligibility
                     || HiddenCallHasCallerParameter(node, model, "CallerLineNumberAttribute")
                 );
     }
+
+    /// <summary>
+    /// Whether <paramref name="node" /> stands in front of a <c>?.</c> followed by a call which captures source
+    /// text. Unlike behind a <c>.</c>, that call does not enclose its receiver.
+    /// </summary>
+    internal static bool IsCapturedConditionalReceiver(SyntaxNode node, SemanticModel model) =>
+        node.AncestorsAndSelf()
+            .Any(receiver =>
+                receiver.Parent is ConditionalAccessExpressionSyntax access
+                && access.Expression == receiver
+                && access
+                    .WhenNotNull.DescendantNodesAndSelf()
+                    .Any(call =>
+                        call is InvocationExpressionSyntax
+                        && HasCallerParameter(call, model, "CallerArgumentExpressionAttribute")
+                    )
+            );
 
     private static bool HasCallerParameter(SyntaxNode call, SemanticModel model, string attributeName) =>
         HasCallerParameter(model.GetSymbolInfo(call).Symbol, attributeName);
