@@ -69,6 +69,12 @@ internal sealed class MutantExecutionResult
     public bool Unreached { get; init; }
 
     /// <summary>
+    /// Gets the note the progress line and the reports put behind an <see cref="Unreached" /> mutant, or
+    /// <see langword="null" /> when the mutant is reached.
+    /// </summary>
+    public string? UnreachedNote => Unreached ? " (not executed by any test)" : null;
+
+    /// <summary>
     /// Gets a value indicating whether the mutant was reported as survived without a test host run of its own
     /// because its value never differed from the original's.
     /// </summary>

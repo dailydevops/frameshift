@@ -313,6 +313,9 @@ records which mutants it reaches. A switched mutant it never reaches cannot be k
 [4/17] Calculator.cs:12 '- => +' -> Survived (not executed by any test)
 ```
 
+The end-of-run reports put the same `(not executed by any test)` note behind such a mutant in the list of
+survivors: it needs a test that runs the code, not a stronger assertion.
+
 It counts into the score like any other survivor. Every process of that run, child processes included, writes
 each mutant it reaches at once into a temporary directory, so a process that is killed loses nothing. Every
 mutant is executed when that run records nothing or a record cannot be read completely. Mutants built on their

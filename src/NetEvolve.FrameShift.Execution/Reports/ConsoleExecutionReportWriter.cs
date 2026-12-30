@@ -95,7 +95,7 @@ internal static class ConsoleExecutionReportWriter
 
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"    - {fileName}:{lineSpan.StartLinePosition.Line + 1} '{result.Mutation.DisplayName}'"
+            $"    - {fileName}:{lineSpan.StartLinePosition.Line + 1} '{result.Mutation.DisplayName}'{result.UnreachedNote}"
         );
     }
 }

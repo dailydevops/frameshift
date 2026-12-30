@@ -110,6 +110,26 @@ public class HtmlExecutionReportWriterTests
         }
     }
 
+    [Test]
+    public async Task Write_UnreachedSurvivor_MarksOnlyThatMutant()
+    {
+        const string source = "class Fixture { void M() { var x = 1 + 2; } }";
+        var executed = CreateResult(source, "Used.cs", MutantVerdict.Survived, "executed-1");
+        var unreached = CreateResult(source, "Unused.cs", MutantVerdict.Survived, "unreached-1");
+        var score = MutationScore.FromResults([
+            executed,
+            new MutantExecutionResult(unreached.Mutation, MutantVerdict.Survived, failure: null) { Unreached = true },
+        ]);
+
+        var html = HtmlExecutionReportWriter.Write(ExecutionReport.FromScore(score));
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(html).Contains("<td>unreached-1 (not executed by any test)</td>");
+            _ = await Assert.That(html).Contains("<td>executed-1</td>");
+        }
+    }
+
     private static MutantExecutionResult CreateResult(
         string source,
         string path,

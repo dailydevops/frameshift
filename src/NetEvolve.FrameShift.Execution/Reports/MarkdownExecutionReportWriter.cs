@@ -106,7 +106,7 @@ internal static class MarkdownExecutionReportWriter
             rows[index] =
             [
                 string.Create(CultureInfo.InvariantCulture, $"`{fileName}:{line}`"),
-                string.Create(CultureInfo.InvariantCulture, $"`{displayName}`"),
+                string.Create(CultureInfo.InvariantCulture, $"`{displayName}`{results[index].UnreachedNote}"),
             ];
         }
 
