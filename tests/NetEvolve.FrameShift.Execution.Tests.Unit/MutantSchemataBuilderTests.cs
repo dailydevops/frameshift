@@ -62,6 +62,24 @@ public class MutantSchemataBuilderTests
     }
 
     [Test]
+    public async Task Activate_EveryIncludedMutant_IsActiveWithoutTheVariable()
+    {
+        var fixture = _fixture.Value;
+        var bytes = fixture.Result.AssemblyBytes!;
+        var differences = fixture
+            .Result.Included.Where(mutant =>
+                !string.Equals(
+                    RunWithoutVariable(MutantSchemataBuilder.Activate(bytes, mutant.Id)),
+                    Run(bytes, mutant.Id),
+                    StringComparison.Ordinal
+                )
+            )
+            .Select(mutant => Describe(mutant.Mutation));
+
+        _ = await Assert.That(differences).IsEmpty();
+    }
+
+    [Test]
     public async Task Build_EveryMutation_IsEitherIncludedOrExcluded()
     {
         var fixture = _fixture.Value;
@@ -197,6 +215,27 @@ public class MutantSchemataBuilderTests
                 .Cast<System.Diagnostics.DebuggableAttribute>()
                 .Single()
                 .IsJITOptimizerDisabled;
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    private static string RunWithoutVariable(byte[] assemblyBytes)
+    {
+        var context = new AssemblyLoadContext("schemata", isCollectible: true);
+
+        try
+        {
+            using var stream = new MemoryStream(assemblyBytes);
+            var probe = context.LoadFromStream(stream).GetType("Fixture.Probe", throwOnError: true)!;
+
+            return (string)probe.GetMethod("Run")!.Invoke(null, null)!;
+        }
+        catch (System.Reflection.TargetInvocationException exception)
+        {
+            return exception.InnerException!.GetType().Name;
         }
         finally
         {

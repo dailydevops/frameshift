@@ -64,11 +64,13 @@ public partial class MutationExecutionCliTests
     [Arguments(false)]
     public async Task RunAsync_MutantOnlyReachedInAChildProcessThatIsKilled_IsExecuted(bool inheritsVariables)
     {
-        // The child never exits regularly, and optionally does not even know about the switch.
+        // The child never exits regularly, and optionally gets an environment of its own, without the switch.
+        // Windows cannot start .NET without SystemRoot.
         var host = $$"""
             if (args.Length == 1)
             {
-                System.Console.WriteLine(new Fixture.Calculator().Add(2, 3));
+                var calculator = new Fixture.Calculator();
+                System.Console.WriteLine($"{calculator.Add(2, 3)} {calculator.Unused(7, 3)}");
                 System.Console.Out.Flush();
                 System.Diagnostics.Process.GetCurrentProcess().Kill();
             }
@@ -77,19 +79,27 @@ public partial class MutationExecutionCliTests
             start.ArgumentList.Add("exec");
             start.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly().Location);
             start.ArgumentList.Add("child");
-            if (!{{(inheritsVariables ? "true" : "false")}}) start.Environment.Remove("FRAMESHIFT_ACTIVE_MUTANT");
+            if (!{{(inheritsVariables ? "true" : "false")}})
+            {
+                start.Environment.Clear();
+                start.Environment["SystemRoot"] = System.Environment.GetEnvironmentVariable("SystemRoot") ?? "";
+            }
 
             using var child = System.Diagnostics.Process.Start(start);
             var result = child.StandardOutput.ReadToEnd().Trim();
             child.WaitForExit();
-            return result == "5" ? 0 : 1;
+            return result == "5 4" ? 0 : 1;
             """;
 
         var output = await RunSwitchingFixtureAsync(host, UnexecutedProductionSource).ConfigureAwait(false);
 
+        // Two called methods, so that one reused copy of the test output carries one mutant after the other.
         var called = output
             .Split('\n')
-            .Where(line => line.Contains("] Calculator.cs:5 ", StringComparison.Ordinal))
+            .Where(line =>
+                line.Contains("] Calculator.cs:5 ", StringComparison.Ordinal)
+                || line.Contains("] Calculator.cs:7 ", StringComparison.Ordinal)
+            )
             .ToArray();
 
         using (Assert.Multiple())
@@ -99,10 +109,8 @@ public partial class MutationExecutionCliTests
             _ = await Assert
                 .That(called.Any(line => line.Contains("not executed", StringComparison.Ordinal)))
                 .IsFalse();
-            // Without the variable the child runs unmutated, so only an inheriting one can report the kill.
-            _ = await Assert
-                .That(!inheritsVariables || called.Any(line => line.Contains("-> Killed", StringComparison.Ordinal)))
-                .IsTrue();
+            // As with a build per mutant, whatever environment the child has.
+            _ = await Assert.That(called.All(line => line.Contains("-> Killed", StringComparison.Ordinal))).IsTrue();
         }
     }
 

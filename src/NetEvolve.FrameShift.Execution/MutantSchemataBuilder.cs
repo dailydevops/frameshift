@@ -2,6 +2,7 @@ namespace NetEvolve.FrameShift.Execution;
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,7 +11,8 @@ using NetEvolve.FrameShift.Mutations;
 /// <summary>
 /// Compiles all mutants into one assembly (mutant schemata): every mutated node is rewritten into a switch
 /// between its mutants and the original, and the environment variable
-/// <see cref="EnvironmentVariableName" /> selects at most one of them when the assembly is loaded.
+/// <see cref="EnvironmentVariableName" /> selects at most one of them when the assembly is loaded. Without
+/// that variable the id written into the image by <see cref="Activate" /> applies.
 /// </summary>
 internal static class MutantSchemataBuilder
 {
@@ -36,6 +38,10 @@ internal static class MutantSchemataBuilder
     /// the test.
     /// </summary>
     public const string TestMethodVariableName = "FRAMESHIFT_TEST_METHOD";
+
+    // Stands in the image for the id of the mutant that is active without the variable, see Activate.
+    private const string ActiveMarker = "FrameShiftActiveMutant:";
+    private const string NoActiveMutant = "0000000000";
 
     private const string IdsAnnotation = "FrameShiftSchemataIds";
     private const string SwitchClass = "global::NetEvolve.FrameShift.Schemata.Switch";
@@ -174,11 +180,16 @@ internal static class MutantSchemataBuilder
                     return type != null && type.FullName != null && type.FullName.Replace('+', '.') == TestType;
                 }
 
+                // The literal carries the mutant into a process that did not inherit the variable.
                 private static int Read()
                 {
                     int id;
                     var value = global::System.Environment.GetEnvironmentVariable("{{EnvironmentVariableName}}");
-                    return int.TryParse(value, out id) ? id : 0;
+                    return int.TryParse(value, out id)
+                        ? id
+                        : int.Parse(
+                            "{{ActiveMarker}}{{NoActiveMutant}}".Substring(__MARKER_LENGTH__),
+                            global::System.Globalization.CultureInfo.InvariantCulture);
                 }
             }
         }
@@ -227,6 +238,11 @@ internal static class MutantSchemataBuilder
         }
 
         var switchSource = SwitchSource
+            .Replace(
+                "__MARKER_LENGTH__",
+                ActiveMarker.Length.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal
+            )
             .Replace("__SENTINEL__", ExecutionRecording.SentinelFileName, StringComparison.Ordinal)
             .Replace(
                 "__RECORD_DIRECTORY__",
@@ -240,6 +256,34 @@ internal static class MutantSchemataBuilder
             [.. candidates.Select(candidate => candidate.Mutant)],
             excluded.ToImmutable()
         );
+    }
+
+    /// <summary>
+    /// Returns a copy of a schemata assembly in which <paramref name="id" /> is active in every process that
+    /// loads it, whatever its environment, like in a build of that mutant alone.
+    /// </summary>
+    /// <param name="assemblyBytes">An image built by <see cref="Build" />.</param>
+    /// <param name="id">The id of the mutant.</param>
+    public static byte[] Activate(byte[] assemblyBytes, int id)
+    {
+        ArgumentNullException.ThrowIfNull(assemblyBytes);
+
+        // String literals are stored as UTF-16, and digits of the same width change nothing else.
+        var marker = Encoding.Unicode.GetBytes(ActiveMarker + NoActiveMutant);
+        var start = assemblyBytes.AsSpan().IndexOf(marker);
+
+        if (start < 0)
+        {
+            throw new InvalidOperationException("The assembly has no place for the active mutant.");
+        }
+
+        var result = (byte[])assemblyBytes.Clone();
+        _ = Encoding.Unicode.GetBytes(
+            id.ToString("D10", CultureInfo.InvariantCulture),
+            result.AsSpan(start + (ActiveMarker.Length * sizeof(char)))
+        );
+
+        return result;
     }
 
     /// <summary>
