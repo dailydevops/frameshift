@@ -187,6 +187,12 @@ switched mutant and runs only those. This is on by default and cannot be turned 
 3. A mutant runs the tests reaching it one at a time, fastest first, in one host, and stops at the first
    failure.
 
+A host is expected to name the tests of a method as the listing host did. When one does not, for example because a
+data row contains the current time, every row of that method is recorded and run together, and the output says so.
+Such a method is also added to the selection of every mutant that has one, as other data may reach other code.
+Finding this out costs one discarded test host start per row of such a method. A mutant host whose names differ for
+a method selected row by row leaves the mutant to the full suite.
+
 ```text
 7 test(s) recorded one at a time; 29 switched mutant(s) run only the tests that reach them, 6 run those first and the full suite unless one fails, 10 run the full suite.
 ```
@@ -208,9 +214,10 @@ because the host is lost or a test is missing. The timeout of a selected run is 
 [timeout per mutant](#timeout-per-mutant), from the time the recording runs of its tests took, host starts
 included, and is never longer.
 
-No test is selected, and the output says why, when the test project does not use Microsoft.Testing.Platform,
-when a test does not pass on its own in server mode, when the record is incomplete, or when `--test-arg`
-passes anything but `--fail-fast`, `-stopOnFail`, `--stop-on-fail <value>` or
+No test is selected, and the output says why, when the test project does not use Microsoft.Testing.Platform, when a
+test is not found again in a new test host and its rows cannot be run together, because the host does not name its
+method or has none of its rows, when a test does not pass on its own in server mode, when the record is incomplete,
+or when `--test-arg` passes anything but `--fail-fast`, `-stopOnFail`, `--stop-on-fail <value>` or
 `--maximum-failed-tests <value>`: server mode may ignore test filters.
 
 **This assumes tests that do not depend on each other.** A test that only fails because of state another test

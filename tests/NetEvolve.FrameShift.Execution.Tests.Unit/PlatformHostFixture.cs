@@ -9,7 +9,9 @@ using NetEvolve.FrameShift.Mutations;
 /// <summary>
 /// A test project on the real Microsoft.Testing.Platform, compiled on the fly: every public instance method of
 /// <c>Fixture.Suite</c> is a test, run on a new instance, so that its constructor is a fixture. Every started
-/// test is appended to a log, and every started host is counted.
+/// test is appended to a log, and every started host is counted. A
+/// <c>public static object[] RowsOf(string)</c> of the suite turns a method it returns values for into one data
+/// row per value.
 /// </summary>
 internal sealed class PlatformHostFixture : IDisposable
 {
@@ -67,9 +69,15 @@ internal sealed class PlatformHostFixture : IDisposable
                 var tests = typeof(Fixture.Suite).GetMethods(
                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
 
-                foreach (var test in tests)
+                var rowsOf = typeof(Fixture.Suite).GetMethod("RowsOf", BindingFlags.Public | BindingFlags.Static);
+
+                foreach (var (test, row, index) in tests.SelectMany(test =>
+                    rowsOf?.Invoke(null, new object[] { test.Name }) is object[] rows
+                        ? rows.Select((row, index) => (test, (object)row, index))
+                        : new[] { (test, (object)null, -1) }))
                 {
-                    var uid = AppContext.BaseDirectory + test.Name;
+                    var name = row == null ? test.Name : test.Name + "(" + row + ")";
+                    var uid = AppContext.BaseDirectory + test.Name + (row == null ? "" : "#" + index);
 
                     if (wanted != null && !wanted.Contains(uid))
                     {
@@ -78,13 +86,13 @@ internal sealed class PlatformHostFixture : IDisposable
 
                     var start = DateTimeOffset.UtcNow;
                     var state = request is RunTestExecutionRequest
-                        ? await Run(test)
+                        ? await Run(test, row)
                         : DiscoveredTestNodeStateProperty.CachedInstance;
                     var end = DateTimeOffset.UtcNow;
                     var node = new TestNode
                     {
                         Uid = uid,
-                        DisplayName = test.Name,
+                        DisplayName = name,
                         Properties = new PropertyBag(
                             state,
                             new TimingProperty(new TimingInfo(start, end, end - start)),
@@ -100,13 +108,15 @@ internal sealed class PlatformHostFixture : IDisposable
                 context.Complete();
             }
 
-            private static async Task<IProperty> Run(MethodInfo test)
+            private static async Task<IProperty> Run(MethodInfo test, object row)
             {
-                File.AppendAllText(__LOG__ + Environment.ProcessId, test.Name + "\n");
+                File.AppendAllText(__LOG__ + Environment.ProcessId, test.Name + (row == null ? "" : ":" + row) + "\n");
 
                 try
                 {
-                    var arguments = test.GetParameters().Select(p => p.DefaultValue).ToArray();
+                    var arguments = row == null
+                        ? test.GetParameters().Select(p => p.DefaultValue).ToArray()
+                        : new[] { row };
                     var result = test.Invoke(Activator.CreateInstance(typeof(Fixture.Suite)), arguments);
                     if (result is Task task) await task;
                     return PassedTestNodeStateProperty.CachedInstance;
