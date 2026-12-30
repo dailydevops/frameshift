@@ -6,8 +6,9 @@
 /// </summary>
 /// <remarks>
 /// The exit code answers "did the run complete", not "did the code pass mutation testing": <c>0</c> means
-/// a score was produced, whatever it is, <c>1</c> that the unmutated baseline did not compile, failed or
-/// timed out, <c>2</c> that the invocation itself was wrong and <c>130</c> that the run was interrupted. Gating a build on a minimum mutation score is a policy decision this CLI
+/// a score was produced, whatever it is, <c>1</c> that the test assembly cannot execute tests or the unmutated
+/// baseline did not compile, failed or timed out, <c>2</c> that the invocation itself was wrong and <c>130</c> that
+/// the run was interrupted. Gating a build on a minimum mutation score is a policy decision this CLI
 /// deliberately does not make on a caller's behalf, and is left as follow-up work.
 /// </remarks>
 internal static class Program

@@ -88,6 +88,30 @@ public class ProcessTestHostRunnerTests
         }
     }
 
+    [Test]
+    public async Task HasGeneratedEmptyEntryPoint_OtherAssembliesAndFiles_ReturnsFalse()
+    {
+        using var directory = await PrepareHostAsync("return 0;").ConfigureAwait(false);
+        var noAssembly = Path.Combine(directory.Path, "NoAssembly.dll");
+        await File.WriteAllTextAsync(noAssembly, "no assembly").ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            foreach (
+                var path in new[]
+                {
+                    Path.Combine(directory.Path, HostAssemblyFileName),
+                    Path.Combine(directory.Path, "Missing.dll"),
+                    noAssembly,
+                    typeof(NetEvolve.FrameShift.Mutations.Mutation).Assembly.Location, // A library, without an entry point.
+                }
+            )
+            {
+                _ = await Assert.That(ProcessTestHostRunner.HasGeneratedEmptyEntryPoint(path)).IsFalse();
+            }
+        }
+    }
+
     /// <summary>
     /// Builds a real, on-disk console application from <paramref name="programBody" />, including a
     /// <c>*.runtimeconfig.json</c> the installed runtime can actually load. The config is copied from
