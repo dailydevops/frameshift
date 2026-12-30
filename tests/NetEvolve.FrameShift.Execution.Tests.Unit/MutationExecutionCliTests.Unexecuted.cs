@@ -115,6 +115,32 @@ public partial class MutationExecutionCliTests
     }
 
     [Test]
+    public async Task RunAsync_ProductionAssemblyCannotBeReplaced_RunsTheNextMutantInAFreshCopy()
+    {
+        // A directory in place of the assembly keeps the copy from taking the next mutant. A loaded assembly can
+        // be moved away on every platform.
+        const string host = """
+            var assembly = typeof(Fixture.Calculator).Assembly.Location;
+            var calculator = new Fixture.Calculator();
+            var passed = calculator.Add(2, 3) == 5 && calculator.Unused(7, 3) == 4;
+            System.IO.File.Move(assembly, assembly + ".moved");
+            System.IO.Directory.CreateDirectory(assembly);
+            return passed ? 0 : 1;
+            """;
+
+        var output = await RunSwitchingFixtureAsync(host, UnexecutedProductionSource).ConfigureAwait(false);
+
+        var mutants = output.Split('\n').Where(line => line.Contains("] Calculator.cs:", StringComparison.Ordinal));
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(output).DoesNotContain("Warning:");
+            _ = await Assert.That(mutants).IsNotEmpty();
+            _ = await Assert.That(mutants.All(line => line.Contains("-> Killed", StringComparison.Ordinal))).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task RunAsync_NothingRecorded_ExecutesEveryMutant()
     {
         var output = await RunSwitchingFixtureAsync("return 0;", UnexecutedProductionSource).ConfigureAwait(false);

@@ -80,6 +80,10 @@ public class MutantSchemataBuilderTests
     }
 
     [Test]
+    public async Task Activate_AssemblyWithoutASwitch_Throws() =>
+        _ = await Assert.That(() => MutantSchemataBuilder.Activate([1, 2, 3], 1)).Throws<InvalidOperationException>();
+
+    [Test]
     public async Task Build_EveryMutation_IsEitherIncludedOrExcluded()
     {
         var fixture = _fixture.Value;
