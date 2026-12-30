@@ -48,6 +48,12 @@ public class DuplicateMutantsTests
 
         public sealed class Derived(bool c) : Base(c ? 1 : 2);
 
+        public static class Receivers
+        {
+            public static string Echo(this int value, [CallerArgumentExpression(nameof(value))] string text = "") =>
+                text;
+        }
+
         public sealed class Subject
         {
             private static string Name(int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
@@ -70,6 +76,8 @@ public class DuplicateMutantsTests
             public string Captured(bool c) => Name(c ? 1 : 2);
             public string CapturedOuter(bool c) => Name(1 + Plus(c ? 1 : 2));
             public string Index(bool c) => new Indexed()[c ? 1 : 2];
+            public string Receiver(bool c) => (c ? 1 : 2).Echo();
+            public string ConditionalReceiver(bool c) => ((int?)(c ? 1 : 2))?.Echo()!;
             public Texts Initializer(bool c) => new Texts { { c ? 1 : 2 } };
             public Base Creation(bool c) => new Base(c ? 1 : 2);
             public int Lines(bool c) => c
@@ -93,6 +101,8 @@ public class DuplicateMutantsTests
     [Arguments("CapturedOuter", "")]
     [Arguments("Index", "")]
     [Arguments("Initializer", "")]
+    [Arguments("Receiver", "")]
+    [Arguments("ConditionalReceiver", "")]
     [Arguments("Creation", "")]
     [Arguments("Derived", "")]
     [Arguments("Lines", "")]

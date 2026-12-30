@@ -44,9 +44,10 @@ internal static class EquivalentMutants
         return reason switch
         {
             Identical or Unreachable => reason,
-            // [CallerArgumentExpression] hands the source text of an argument to the callee, so an argument
+            // [CallerArgumentExpression] hands the source text of an argument or receiver to the callee, so one
             // with the same value can still be observed.
-            SameConstant when !mutation.Original.AncestorsAndSelf().Any(IsArgument) => reason,
+            SameConstant when !mutation.Original.AncestorsAndSelf().Any(node => IsArgument(node) || IsReceiver(node)) =>
+                reason,
             _ => null,
         };
     }
@@ -55,4 +56,13 @@ internal static class EquivalentMutants
     private static bool IsArgument(SyntaxNode node) =>
         node is ArgumentSyntax or CollectionElementSyntax or InterpolationSyntax
         || node.Parent.IsKind(SyntaxKind.CollectionInitializerExpression);
+
+    // Any receiver counts, not only that of an extension method: executing one mutant too many is harmless.
+    private static bool IsReceiver(SyntaxNode node) =>
+        node.Parent switch
+        {
+            MemberAccessExpressionSyntax access => access.Expression == node,
+            ConditionalAccessExpressionSyntax access => access.Expression == node,
+            _ => false,
+        };
 }

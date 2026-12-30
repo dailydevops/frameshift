@@ -110,7 +110,11 @@ internal static class DuplicateMutants
     )
     {
         // A collection expression calls Add without an operation that shows its parameters.
-        if (conditional.Ancestors().Any(ancestor => ancestor is CollectionElementSyntax))
+        // Nor is the call behind a ?. a parent operation of its receiver.
+        if (
+            conditional.Ancestors().Any(ancestor => ancestor is CollectionElementSyntax)
+            || SchemataEligibility.IsCapturedConditionalReceiver(conditional, model)
+        )
         {
             return true;
         }

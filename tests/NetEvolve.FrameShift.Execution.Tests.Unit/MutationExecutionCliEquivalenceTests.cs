@@ -91,6 +91,17 @@ public class MutationExecutionCliEquivalenceTests
                 Text = text;
         }
 
+        public static class Receivers
+        {
+            public static string Echo(this int value, [CallerArgumentExpression(nameof(value))] string text = "") =>
+                text;
+
+            extension(int number)
+            {
+                public string Shout([CallerArgumentExpression(nameof(number))] string text = "") => text;
+            }
+        }
+
         public static class Captured
         {
             private static string Read(Handler handler) => handler.Text;
@@ -100,6 +111,12 @@ public class MutationExecutionCliEquivalenceTests
             public static string Collection() => ((Log)([0 + 0])).Text;
 
             public static string Interpolation() => Read($"{0 + 0}");
+
+            public static string Receiver() => (0 + 0).Echo();
+
+            public static string ConditionalReceiver() => ((int?)(0 + 0))?.Echo()!;
+
+            public static string ExtensionBlockReceiver() => (0 + 0).Shout();
         }
         """;
 
@@ -108,7 +125,10 @@ public class MutationExecutionCliEquivalenceTests
 
         var passed = Fixture.Captured.Initializer() == "0 + 0"
             && Fixture.Captured.Collection() == "0 + 0"
-            && Fixture.Captured.Interpolation() == "0 + 0";
+            && Fixture.Captured.Interpolation() == "0 + 0"
+            && Fixture.Captured.Receiver() == "0 + 0"
+            && Fixture.Captured.ConditionalReceiver() == "(int?)(0 + 0)"
+            && Fixture.Captured.ExtensionBlockReceiver() == "0 + 0";
 
         return passed ? 0 : 1;
         """;

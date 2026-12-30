@@ -17,6 +17,9 @@ public partial class SwitchedExecutionTests
     // True for the original and for the own build of every mutant, false once the double spaces are collapsed.
     private const string OnlyWithItsSpacing = "text.Contains(\"  \")";
 
+    // True for the original and for the own build of every mutant, false for the much longer switch around them.
+    private const string OnlyAsShortAsItsSource = "key > 0 || text.Length < 20";
+
     [Test]
     [Arguments("new Table()[a - 4]", OnlyOffTheOriginalPath)]
     [Arguments("((Table?)new Table())?[a - 4] ?? 0", OnlyOffTheOriginalPath)]
@@ -33,6 +36,9 @@ public partial class SwitchedExecutionTests
     [Arguments("new Log { a  -  4 }.Sum + a", OnlyWithItsSpacing)]
     [Arguments("((Log)([a  -  4])).Sum + a", OnlyWithItsSpacing)]
     [Arguments("Handler.Read($\"{a  -  4}\") + a", OnlyWithItsSpacing)]
+    [Arguments("(a - 4).Echo()", OnlyAsShortAsItsSource)]
+    [Arguments("((int?)(a - 4))?.Echo() ?? 0", OnlyAsShortAsItsSource)]
+    [Arguments("(a - 4).Shout()", OnlyAsShortAsItsSource)]
     public async Task ExecuteAsync_CallCapturingSourceText_HasTheVerdictOfItsOwnBuild(string expression, string keeps)
     {
         var directory = Directory.CreateTempSubdirectory("frameshift-switched-text-");
@@ -109,6 +115,18 @@ public partial class SwitchedExecutionTests
                 Sum = {{keeps}} ? key : 999;
 
             public static int Read(Handler handler) => handler.Sum;
+        }
+
+        public static class Extensions
+        {
+            public static int Echo(this int key, [CallerArgumentExpression(nameof(key))] string text = "") =>
+                {{keeps}} ? key : 999;
+
+            extension(int key)
+            {
+                public int Shout([CallerArgumentExpression(nameof(key))] string text = "") =>
+                    {{keeps}} ? key : 999;
+            }
         }
 
         public static class Subject
