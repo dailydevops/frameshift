@@ -1,4 +1,3 @@
-#if FRAMESHIFT_XUNIT_V3
 namespace NetEvolve.FrameShift.Tests.Unit;
 
 using Microsoft.CodeAnalysis;
@@ -1094,4 +1093,3 @@ internal sealed class XunitV3TestMethodRecognizerTests
     private static string Describe(Compilation compilation) =>
         DiagnosticAssertions.Describe(CompilationFactory.GetCompileErrors(compilation));
 }
-#endif

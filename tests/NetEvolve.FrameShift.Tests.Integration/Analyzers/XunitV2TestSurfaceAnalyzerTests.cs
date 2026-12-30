@@ -28,8 +28,7 @@ using TUnit.Core;
 /// </para>
 /// <para>
 /// The suite runs on every target framework of this repository, because <c>xunit.core</c> ships assets for
-/// all of them. Only the expectations that need xUnit.net v3 next to v2 are guarded by
-/// <c>FRAMESHIFT_XUNIT_V3</c>, and they are the whole point of separating the two versions: the v2
+/// all of them. The expectations that need xUnit.net v3 next to v2 are the whole point of separating the two versions: the v2
 /// analyzer has to be completely silent on a project that uses version 3 only, even though version 3
 /// declares a test attribute of the very same metadata name, <c>Xunit.FactAttribute</c>. Silence alone
 /// would be cheap to reach by accident, so the cross-version expectation also proves that the v3 analyzer
@@ -53,9 +52,7 @@ public class XunitV2TestSurfaceAnalyzerTests
     private const string NoTestsScenario = "framework referenced, no test method";
     private const string ForeignAttributeScenario = "test attribute of an unrelated framework";
     private const string ForeignFrameworkScenario = "a different test framework with real tests";
-#if FRAMESHIFT_XUNIT_V3
     private const string OtherXunitVersionScenario = "the other xUnit.net major version with real tests";
-#endif
 
     private const string MalformedManifest = "not-a-test-surface-manifest\n";
     private const string GhostReferenceId = "M:Fixture.Ghost.Vanished";
@@ -312,9 +309,7 @@ public class XunitV2TestSurfaceAnalyzerTests
     [Arguments(NoTestsScenario)]
     [Arguments(ForeignAttributeScenario)]
     [Arguments(ForeignFrameworkScenario)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(OtherXunitVersionScenario)]
-#endif
     public async Task Analyzer_NoTestOfItsFrameworkIsRecognised_ReportsNothing(string scenario)
     {
         var compilation = CreateCompilationWithoutRecognisableTests(scenario);
@@ -334,9 +329,7 @@ public class XunitV2TestSurfaceAnalyzerTests
     [Arguments(NoTestsScenario)]
     [Arguments(ForeignAttributeScenario)]
     [Arguments(ForeignFrameworkScenario)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(OtherXunitVersionScenario)]
-#endif
     public async Task Fixtures_WithoutRecognisableTests_CompileWithoutErrors(string scenario)
     {
         var compilation = CreateCompilationWithoutRecognisableTests(scenario);
@@ -344,7 +337,6 @@ public class XunitV2TestSurfaceAnalyzerTests
         _ = await Assert.That(Describe(compilation)).IsEqualTo(DiagnosticAssertions.NoDiagnostics);
     }
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// The expectation the split exists for. A project on xUnit.net v3 only declares its tests with a
     /// <c>Xunit.FactAttribute</c> of exactly the metadata name version 2 uses, so an adapter that judged by
@@ -379,7 +371,6 @@ public class XunitV2TestSurfaceAnalyzerTests
                 .IsTrue();
         }
     }
-#endif
 
     /// <summary>
     /// Runs every manifest shape the other tests use through the analyzer once more and proves that none
@@ -434,9 +425,7 @@ public class XunitV2TestSurfaceAnalyzerTests
                 TestFramework.TUnit,
                 TestAssemblyName
             ),
-#if FRAMESHIFT_XUNIT_V3
             OtherXunitVersionScenario => CreateXunitV3Test(),
-#endif
             _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown scenario."),
         };
 
@@ -457,14 +446,12 @@ public class XunitV2TestSurfaceAnalyzerTests
             filePath: TestPath
         );
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// Builds the very same fixture against xUnit.net v3 instead, which is the compilation this analyzer
     /// has to walk past even though the attribute in the source is spelled identically.
     /// </summary>
     /// <returns>The created compilation.</returns>
     private static CSharpCompilation CreateXunitV3Test() => CreateTest(TestFramework.XunitV3, CreateProduction());
-#endif
 
     /// <summary>
     /// Collects the test surface of <paramref name="test" /> exactly the way the analyzer does, so that a

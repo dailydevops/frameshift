@@ -842,7 +842,6 @@ internal sealed class RegexPatternTokenizerAdversarialTests
     [Arguments("\n", RegexTokenKind.WhitespaceIgnored)]
     [Arguments("\f", RegexTokenKind.WhitespaceIgnored)]
     [Arguments("\r", RegexTokenKind.WhitespaceIgnored)]
-    [Arguments("\v", RegexTokenKind.Literal)]
     [Arguments("\u0085", RegexTokenKind.Literal)]
     [Arguments("\u00a0", RegexTokenKind.Literal)]
     [Arguments("\u1680", RegexTokenKind.Literal)]
@@ -870,6 +869,18 @@ internal sealed class RegexPatternTokenizerAdversarialTests
             _ = await Assert.That(middle.Text).IsEqualTo(candidate);
             _ = await Assert.That(Reconstruct(tokens)).IsEqualTo(pattern);
         }
+    }
+
+    [Test]
+    public async Task Tokenize_VerticalTab_FollowsTheHostParser()
+    {
+        var pattern = "a\vb";
+
+        var tokens = RegexPatternTokenizer.Tokenize(pattern, Extended);
+        var middle = tokens.Single(token => token.Start == 1);
+        var expectedKind = Matches(pattern, Extended, "ab") ? RegexTokenKind.WhitespaceIgnored : RegexTokenKind.Literal;
+
+        _ = await Assert.That(middle.Kind).IsEqualTo(expectedKind);
     }
 
     /// <summary>

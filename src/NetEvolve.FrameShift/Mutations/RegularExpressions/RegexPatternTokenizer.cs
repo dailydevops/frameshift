@@ -502,12 +502,23 @@ internal static class RegexPatternTokenizer
         /// <param name="candidate">The character to classify.</param>
         /// <returns><see langword="true" /> if the character is removed from the pattern.</returns>
         /// <remarks>
-        /// .NET drops exactly five characters - tab, line feed, form feed, carriage return and space - and
-        /// nothing else. <see cref="char.IsWhiteSpace(char)" /> is a strictly wider set that also holds the
-        /// vertical tab and the Unicode separators, and every character it adds is one the pattern really has
-        /// to match, so asking it would silently drop a member of the language the pattern describes.
+        /// .NET drops tab, line feed, form feed, carriage return and space, and since .NET 11 also the vertical
+        /// tab. The vertical tab depends on the runtime that hosts the analyzer, so it is decided by a one-time
+        /// probe of the real parser. <see cref="char.IsWhiteSpace(char)" /> is a strictly wider set that also holds
+        /// the Unicode separators, and every character it adds is one the pattern really has to match, so asking
+        /// it would silently drop a member of the language the pattern describes.
         /// </remarks>
-        private static bool IsIgnorableWhitespace(char candidate) => candidate is '\t' or '\n' or '\f' or '\r' or ' ';
+        private static bool IsIgnorableWhitespace(char candidate) =>
+            candidate is '\t' or '\n' or '\f' or '\r' or ' ' || (candidate == '\v' && IgnoresVerticalTab);
+
+        /// <summary>
+        /// Whether the host runtime removes the vertical tab under <see cref="RegexOptions.IgnorePatternWhitespace" />.
+        /// </summary>
+        private static readonly bool IgnoresVerticalTab = Regex.IsMatch(
+            "ab",
+            "a\vb",
+            RegexOptions.IgnorePatternWhitespace
+        );
 
         /// <summary>
         /// Scans a <c>#</c> comment, which under <see cref="RegexOptions.IgnorePatternWhitespace" /> runs to

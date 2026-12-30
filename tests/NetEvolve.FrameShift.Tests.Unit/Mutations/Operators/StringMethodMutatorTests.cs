@@ -287,7 +287,7 @@ public class StringMethodMutatorTests
     /// just fine, so those two directions are unaffected and stay in this parameterised test.
     /// </remarks>
     [Test]
-#if NET6_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("Trim", "TrimStart", "TrimEnd")]
 #endif
     [Arguments("TrimStart", "Trim", "TrimEnd")]
@@ -322,7 +322,7 @@ public class StringMethodMutatorTests
         }
     }
 
-#if !NET6_0_OR_GREATER
+#if NETFRAMEWORK
     /// <summary>
     /// On the classic .NET Framework targets, a parameterless <c>Trim()</c> call binds to the one real
     /// zero-parameter overload <see cref="string" /> declares there, but <c>TrimStart</c>/<c>TrimEnd</c>

@@ -70,16 +70,12 @@ Both test projects share one target-framework list, defined once in `Directory.B
 
 | Group          | Target frameworks                                 | Runs on        |
 | -------------- | ------------------------------------------------- | -------------- |
-| Modern .NET    | `net6.0`, `net7.0`, `net8.0`, `net9.0`, `net10.0` | every platform |
+| Modern .NET    | `net8.0`, `net9.0`, `net10.0`, `net11.0`          | every platform |
 | .NET Framework | `net472`, `net48`, `net481`                       | Windows only   |
 
 **Why the classic frameworks are tested but not shipped.** They are in the test matrix and deliberately not in the package, and those are two different questions. The package answer is above: one assembly, `netstandard2.0`, loadable everywhere. The test answer is that the same `netstandard2.0` assembly really does get loaded into a .NET Framework compiler host — that is what happens in Visual Studio — so the code has to be exercised on that runtime, not merely compiled for it. `net472`, `net48` and `net481` are the three .NET Framework versions worth distinguishing here, and they only build on Windows, which is why the list is conditional. Nothing about the _package_ changes with them: they add coverage, not artifacts.
 
-Both test projects reference the analyzer by project reference and run on TUnit. They additionally reference `xunit.core` (xUnit v2), `xunit.v3.core` (xUnit v3), `NUnit` and `MSTest.TestFramework` as compile-time-only metadata (`PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers"`), so all five framework probes can be exercised against the real attribute types without a competing test platform extension entering the run. `xunit.v3.core` is referenced conditionally, on the target frameworks it has assets for; the other three are referenced unconditionally.
-
-`xunit.v3.core` is the one package that does not cover the whole matrix: it ships assets for `net472` and for `net8.0` and above, and **none at all for `net6.0` and `net7.0`**. Every reference to an xUnit v3 type is therefore guarded by `#if FRAMESHIFT_XUNIT_V3`, a symbol defined for every target framework except `net6.0` and `net7.0`.
-
-Because xUnit v2 and v3 are separate probes, recognisers and analyzers, that guard now covers the v3 side only. The **xUnit v3** adapter is exercised on six of the eight target frameworks — `net8.0`, `net9.0`, `net10.0`, `net472`, `net48`, `net481` — while the **xUnit v2** adapter, which needs nothing but `xunit.core`, is exercised on all eight, exactly like the TUnit, NUnit and MSTest adapters. Keep such guards as narrow as the reference itself, and never wider than the version that needs them; per-framework `Compile` excludes are not used in this repository.
+Both test projects reference the analyzer by project reference and run on TUnit. They additionally reference `xunit.core` (xUnit v2), `xunit.v3.core` (xUnit v3), `NUnit` and `MSTest.TestFramework` as compile-time-only metadata (`PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers"`), so all five framework probes can be exercised against the real attribute types without a competing test platform extension entering the run.
 
 ## Features
 
@@ -96,8 +92,8 @@ Because xUnit v2 and v3 are separate probes, recognisers and analyzers, that gua
 
 ### Prerequisites
 
-- [.NET SDK 10.0](https://dotnet.microsoft.com/download) or higher — the newest framework the test projects target. `global.json` pins only the test runner (`Microsoft.Testing.Platform`) and deliberately does not pin an SDK version.
-- The .NET 6.0, 7.0, 8.0 and 9.0 runtimes, so the tests can run on every modern target framework. Installing the matching SDKs is the simplest way to get them; without a runtime the inner build still compiles but its test run cannot start.
+- [.NET SDK 11.0](https://dotnet.microsoft.com/download) or higher — the newest framework the test projects target. `global.json` pins only the test runner (`Microsoft.Testing.Platform`) and deliberately does not pin an SDK version.
+- The .NET 8.0, 9.0 and 10.0 runtimes, so the tests can run on every modern target framework. Installing the matching SDKs is the simplest way to get them; without a runtime the inner build still compiles but its test run cannot start.
 - On Windows, the .NET Framework 4.8.1 developer pack, which also provides the reference assemblies for `net472` and `net48`. On Linux and macOS the three .NET Framework targets are dropped from the matrix automatically, so no extra install is needed and no test is skipped silently — the target frameworks simply do not exist there.
 - [Git](https://git-scm.com/) for version control.
 - [Visual Studio 2022](https://visualstudio.microsoft.com/) (17.14 or newer, for `.slnx` support), [JetBrains Rider](https://www.jetbrains.com/rider/) or [Visual Studio Code](https://code.visualstudio.com/).

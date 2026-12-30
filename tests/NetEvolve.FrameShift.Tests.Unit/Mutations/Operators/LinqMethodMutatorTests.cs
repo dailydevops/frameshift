@@ -171,12 +171,12 @@ public class LinqMethodMutatorTests
     )]
     [Arguments("values.Min()", "Min", "linq.method.min-to-max", "Min => Max")]
     [Arguments("values.Max()", "Max", "linq.method.max-to-min", "Max => Min")]
-#if NET6_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("values.MinBy(x => x)", "MinBy", "linq.method.min-by-to-max-by", "MinBy => MaxBy")]
     [Arguments("values.MaxBy(x => x)", "MaxBy", "linq.method.max-by-to-min-by", "MaxBy => MinBy")]
 #endif
     [Arguments("values.Take(2)", "Take", "linq.method.take-to-skip", "Take => Skip")]
-#if NET6_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("values.SkipLast(2)", "SkipLast", "linq.method.skip-last-to-skip", "SkipLast => Skip")]
 #endif
     [Arguments(
@@ -215,7 +215,7 @@ public class LinqMethodMutatorTests
         }
     }
 
-#if NET6_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// <c>Skip</c> is the one method of this operator with two counterparts, so it is the only call that
     /// produces two mutations instead of one. <c>SkipLast</c> only exists from .NET 6 on, so this test -
@@ -326,7 +326,7 @@ public class LinqMethodMutatorTests
         }
     }
 
-#if NET6_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// <c>FirstOrDefault(defaultValue)</c> takes a plain value, not a predicate, and <c>First</c> has no
     /// overload of that shape, so the call is left untouched even though the name and the argument count

@@ -32,7 +32,7 @@ jobs:
     with:
       dotnetLogging: ${{ inputs.dotnet-logging }}
       # The repository variable overrides the organisation default, because this repository
-      # deliberately tests down to net6.0 and every runtime has to be installed for its target
+      # deliberately tests down to net8.0 and every runtime has to be installed for its target
       # framework to run at all.
       dotnetVersion: ${{ vars.NE_DOTNET_TARGETFRAMEWORKS }}
       disablePrebuild: true

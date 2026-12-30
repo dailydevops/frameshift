@@ -331,7 +331,6 @@ public class XunitV2TestFrameworkProbeTests
             .IsEqualTo(DiagnosticAssertions.NoDiagnostics);
     }
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// Referencing both major versions at once declares <c>Xunit.FactAttribute</c> twice, so
     /// <see cref="Compilation.GetTypeByMetadataName(string)" /> answers <see langword="null" /> for that
@@ -363,7 +362,6 @@ public class XunitV2TestFrameworkProbeTests
                 .IsEqualTo(FrameworkName);
         }
     }
-#endif
 
     private static CSharpCompilation CreateXunitV2Fixture() =>
         CompilationFactory.Create(XunitSource, TestFramework.XunitV2, filePath: "Cases.cs");

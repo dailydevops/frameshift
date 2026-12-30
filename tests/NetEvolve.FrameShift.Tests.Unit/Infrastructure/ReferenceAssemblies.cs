@@ -132,11 +132,9 @@ internal static class ReferenceAssemblies
         ImmutableArray<MetadataReference>
     >(CreateWithXunitV2, LazyThreadSafetyMode.ExecutionAndPublication);
 
-#if FRAMESHIFT_XUNIT_V3
     private static readonly Lazy<ImmutableArray<MetadataReference>> _withXunitV3 = new Lazy<
         ImmutableArray<MetadataReference>
     >(CreateWithXunitV3, LazyThreadSafetyMode.ExecutionAndPublication);
-#endif
 
     private static readonly Lazy<ImmutableArray<MetadataReference>> _withNUnit = new Lazy<
         ImmutableArray<MetadataReference>
@@ -182,15 +180,7 @@ internal static class ReferenceAssemblies
     /// reaching this member there has an unguarded call site; a set silently falling back to
     /// <see cref="Default" /> would instead turn every test built on it into a false pass.
     /// </exception>
-    public static ImmutableArray<MetadataReference> WithXunitV3 =>
-#if FRAMESHIFT_XUNIT_V3
-        _withXunitV3.Value;
-#else
-        throw new PlatformNotSupportedException(
-            "xUnit.net v3 ships no assets for this target framework, so no reference set can be built for "
-                + "it. Guard the call site with '#if FRAMESHIFT_XUNIT_V3'."
-        );
-#endif
+    public static ImmutableArray<MetadataReference> WithXunitV3 => _withXunitV3.Value;
 
     /// <summary>
     /// Gets <see cref="Default" /> plus the NUnit assemblies, so that a fixture can carry real
@@ -304,9 +294,7 @@ internal static class ReferenceAssemblies
 
     private static ImmutableArray<MetadataReference> CreateWithXunitV2() => CreateWith(XunitV2Anchors);
 
-#if FRAMESHIFT_XUNIT_V3
     private static ImmutableArray<MetadataReference> CreateWithXunitV3() => CreateWith(XunitV3Anchors);
-#endif
 
     private static ImmutableArray<MetadataReference> CreateWithNUnit() => CreateWith(NUnitAnchors);
 
@@ -318,15 +306,7 @@ internal static class ReferenceAssemblies
     /// </summary>
     /// <returns>The created references.</returns>
     private static ImmutableArray<MetadataReference> CreateWithAllFrameworks() =>
-        CreateWith([
-            .. TUnitAnchors,
-            .. XunitV2Anchors,
-#if FRAMESHIFT_XUNIT_V3
-            .. XunitV3Anchors,
-#endif
-            .. NUnitAnchors,
-            .. MSTestAnchors,
-        ]);
+        CreateWith([.. TUnitAnchors, .. XunitV2Anchors, .. XunitV3Anchors, .. NUnitAnchors, .. MSTestAnchors]);
 
     /// <summary>
     /// The seed of the TUnit reference set.
@@ -341,7 +321,6 @@ internal static class ReferenceAssemblies
     /// </summary>
     private static Type[] XunitV2Anchors => [typeof(Xunit.Sdk.IXunitTestCase)];
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// The seed of the xUnit.net v3 reference set. <c>Xunit.v3.XunitTestFramework</c> lives in
     /// <c>xunit.v3.core</c>, the assembly that also declares the v3 <c>Xunit.FactAttribute</c>, and it has
@@ -349,7 +328,6 @@ internal static class ReferenceAssemblies
     /// versions at once.
     /// </summary>
     private static Type[] XunitV3Anchors => [typeof(Xunit.v3.XunitTestFramework)];
-#endif
 
     /// <summary>
     /// The seed of the NUnit reference set.

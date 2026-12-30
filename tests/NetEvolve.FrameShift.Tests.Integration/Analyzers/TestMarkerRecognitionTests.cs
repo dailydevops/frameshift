@@ -52,9 +52,8 @@ using TUnit.Core;
 /// <c>[Values]</c> instead.
 /// </para>
 /// <para>
-/// The xUnit.net v3 cases are guarded by <c>FRAMESHIFT_XUNIT_V3</c>, because that package ships no assets
-/// for net6.0 and net7.0. Everything else runs on all eight target frameworks: the fixtures are plain
-/// source text, the manifest is derived from that text alone, and no assertion depends on a line number.
+/// Everything runs on every target framework: the fixtures are plain source text, the manifest is derived
+/// from that text alone, and no assertion depends on a line number.
 /// </para>
 /// </remarks>
 public class TestMarkerRecognitionTests
@@ -506,10 +505,6 @@ public class TestMarkerRecognitionTests
     /// <c>FactAttribute</c>. Version 3 keys discovery on that interface, so such an attribute is a marker,
     /// and a recogniser hooking the shipped class instead of the interface misses it.
     /// </summary>
-    /// <remarks>
-    /// The constant is declared unconditionally, because it is nothing but text; only the tests using it are
-    /// guarded by <c>FRAMESHIFT_XUNIT_V3</c>, since compiling it needs the real <c>xunit.v3.core</c>.
-    /// </remarks>
     private const string XunitV3MarkerTestSource = """
         namespace Tests;
 
@@ -864,9 +859,7 @@ public class TestMarkerRecognitionTests
     [Test]
     [Arguments(TUnitFramework)]
     [Arguments(XunitV2Framework)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(XunitV3Framework)]
-#endif
     [Arguments(NUnitFramework)]
     [Arguments(MSTestFramework)]
     public async Task RoundTrip_EveryMarkerOfAFramework_ReportsNoGapForTheMethodItsTestExercises(string framework)
@@ -897,9 +890,7 @@ public class TestMarkerRecognitionTests
     [Test]
     [Arguments(TUnitFramework)]
     [Arguments(XunitV2Framework)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(XunitV3Framework)]
-#endif
     [Arguments(NUnitFramework)]
     [Arguments(MSTestFramework)]
     public async Task Manifest_EveryMarkerOfAFramework_RecordsTheProductionMemberOfItsTest(string framework)
@@ -926,9 +917,7 @@ public class TestMarkerRecognitionTests
     [Test]
     [Arguments(TUnitFramework)]
     [Arguments(XunitV2Framework)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(XunitV3Framework)]
-#endif
     [Arguments(NUnitFramework)]
     [Arguments(MSTestFramework)]
     public async Task RoundTrip_MethodCarryingOnlyADataSource_StillReportsItsProductionMemberAsAGap(string framework)
@@ -959,9 +948,7 @@ public class TestMarkerRecognitionTests
     [Test]
     [Arguments(TUnitFramework)]
     [Arguments(XunitV2Framework)]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(XunitV3Framework)]
-#endif
     [Arguments(NUnitFramework)]
     [Arguments(MSTestFramework)]
     public async Task Manifest_MethodCarryingOnlyADataSource_DoesNotRecordItsProductionMember(string framework)
@@ -981,9 +968,7 @@ public class TestMarkerRecognitionTests
     {
         List<string> frameworks = [TUnitFramework, XunitV2Framework];
 
-#if FRAMESHIFT_XUNIT_V3
         frameworks.Add(XunitV3Framework);
-#endif
 
         frameworks.Add(NUnitFramework);
         frameworks.Add(MSTestFramework);

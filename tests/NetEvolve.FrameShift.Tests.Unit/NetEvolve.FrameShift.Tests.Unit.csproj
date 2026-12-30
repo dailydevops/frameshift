@@ -38,17 +38,6 @@
     <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>
     <Verify_SponsorshipExemptionUntil>2027-09</Verify_SponsorshipExemptionUntil>
   </PropertyGroup>
-  <PropertyGroup Label="xUnit v3 availability">
-    <!--
-      `xunit.v3.core` ships no assets for net6.0 and net7.0, so the reference and every test that
-      touches an xUnit v3 type are compiled only where the package actually resolves.
-    -->
-    <_HasXunitV3>true</_HasXunitV3>
-    <_HasXunitV3 Condition=" '$(TargetFramework)' == 'net6.0' or '$(TargetFramework)' == 'net7.0' ">false</_HasXunitV3>
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(_HasXunitV3)' == 'true' ">
-    <DefineConstants>$(DefineConstants);FRAMESHIFT_XUNIT_V3</DefineConstants>
-  </PropertyGroup>
   <PropertyGroup Label="Roslyn variant selection">
     <!--
       src/NetEvolve.FrameShift builds three variants of the analyzer assembly, one per supported Roslyn
@@ -62,8 +51,8 @@
     <_FrameShiftRoslynVersion>4.8.0</_FrameShiftRoslynVersion>
     <_FrameShiftRoslynVariant Condition=" '$(TargetFramework)' == 'net8.0' or '$(TargetFramework)' == 'net9.0' ">Roslyn4_14</_FrameShiftRoslynVariant>
     <_FrameShiftRoslynVersion Condition=" '$(TargetFramework)' == 'net8.0' or '$(TargetFramework)' == 'net9.0' ">4.14.0</_FrameShiftRoslynVersion>
-    <_FrameShiftRoslynVariant Condition=" '$(TargetFramework)' == 'net10.0' ">Roslyn5_6</_FrameShiftRoslynVariant>
-    <_FrameShiftRoslynVersion Condition=" '$(TargetFramework)' == 'net10.0' ">5.6.0</_FrameShiftRoslynVersion>
+    <_FrameShiftRoslynVariant Condition=" '$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net11.0' ">Roslyn5_6</_FrameShiftRoslynVariant>
+    <_FrameShiftRoslynVersion Condition=" '$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net11.0' ">5.6.0</_FrameShiftRoslynVersion>
     <!--
       Directory.Packages.props centrally pins System.Collections.Immutable at 10.0.1 (the Roslyn5_6/
       net10.0 ceiling) and CentralPackageTransitivePinningEnabled promotes that pin onto every project
@@ -104,17 +93,9 @@
   </ItemGroup>
   <ItemGroup Label="Test framework metadata, compile-time only">
     <PackageReference Include="MSTest.TestFramework" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
-    <!-- NUnit 5 ships no assets for net6.0 and net7.0, so those two targets keep the last release that does. -->
-    <PackageReference Include="NUnit" Condition=" '$(TargetFramework)' != 'net6.0' and '$(TargetFramework)' != 'net7.0' " PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
-    <PackageReference
-      Include="NUnit"
-      Condition=" '$(TargetFramework)' == 'net6.0' or '$(TargetFramework)' == 'net7.0' "
-      VersionOverride="4.6.1"
-      PrivateAssets="all"
-      ExcludeAssets="build;buildTransitive;analyzers"
-    />
+    <PackageReference Include="NUnit" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
     <PackageReference Include="xunit.core" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
-    <PackageReference Include="xunit.v3.core" Condition=" '$(_HasXunitV3)' == 'true' " PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
+    <PackageReference Include="xunit.v3.core" PrivateAssets="all" ExcludeAssets="build;buildTransitive;analyzers" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/NetEvolve.FrameShift/NetEvolve.FrameShift.$(_FrameShiftRoslynVariant).csproj" />

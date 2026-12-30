@@ -428,7 +428,6 @@ public class TestSurfaceEdgeCaseTests
         }
         """;
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// The xUnit v3 counterpart of <see cref="XunitV2Source" />, narrowed to the shapes that are identical
     /// between the two major versions: <see cref="XunitTestCaseCounter" /> shares its rules across both, so
@@ -472,7 +471,6 @@ public class TestSurfaceEdgeCaseTests
             }
         }
         """;
-#endif
 
     [Test]
     public async Task Fixtures_EveryCompilation_CompileWithoutErrors()
@@ -486,9 +484,7 @@ public class TestSurfaceEdgeCaseTests
             Describe(CreateTest(TestFramework.TUnit, TUnitSource, production)),
             Describe(CreateTest(TestFramework.XunitV2, XunitV2Source, production)),
         ];
-#if FRAMESHIFT_XUNIT_V3
         described.Add(Describe(CreateTest(TestFramework.XunitV3, XunitV3Source, production)));
-#endif
 
         _ = await Assert
             .That(string.Join("|", described.Distinct(StringComparer.Ordinal)))
@@ -595,7 +591,6 @@ public class TestSurfaceEdgeCaseTests
         }
     }
 
-#if FRAMESHIFT_XUNIT_V3
     [Test]
     public async Task Generate_XunitV3DataSourceShapes_MatchTheDocumentedCounts()
     {
@@ -611,7 +606,6 @@ public class TestSurfaceEdgeCaseTests
                 .ConfigureAwait(false);
         }
     }
-#endif
 
     private static async Task<bool> AssertCount(TestSurfaceManifest manifest, string methodName, TestCaseCount expected)
     {

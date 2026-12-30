@@ -111,7 +111,7 @@ public class RegexOptionsMutatorTests
         }
         """;
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const string NonBacktrackingSource = """
         namespace Fixtures;
 
@@ -597,7 +597,7 @@ public class RegexOptionsMutatorTests
         }
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// <c>NonBacktracking</c> decides which constructs a pattern may use at all - a lookaround or a
     /// backreference throws with it - so a mutant carrying it fails for a reason that has nothing to do
