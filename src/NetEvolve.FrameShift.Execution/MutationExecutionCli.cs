@@ -34,8 +34,9 @@ internal static class MutationExecutionCli
     /// <param name="output">Where progress and the final score are written.</param>
     /// <param name="cancellationToken">A token observed between mutants.</param>
     /// <returns>
-    /// The aggregated score of the run, or <see langword="null" /> when the unmutated baseline did not
-    /// compile, failed or timed out. No mutant is executed and no report is written then.
+    /// The aggregated score of the run, or <see langword="null" /> when the test assembly cannot execute tests,
+    /// or the unmutated baseline did not compile, failed or timed out. No mutant is executed and no report is
+    /// written then.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options" /> or <paramref name="output" /> is <see langword="null" />.
@@ -54,7 +55,7 @@ internal static class MutationExecutionCli
         var baselineStart = Stopwatch.GetTimestamp();
 
         if (
-            await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false)
+            await VerifyTestHostAsync(compilation, options, output, cancellationToken).ConfigureAwait(false)
             is not { } baselineAssembly
         )
         {
@@ -184,6 +185,37 @@ internal static class MutationExecutionCli
         var derived = TimeSpan.FromSeconds(10) + (5 * baselineDuration);
 
         return derived < configuredTimeout ? derived : configuredTimeout;
+    }
+
+    /// <summary>
+    /// Rejects a test assembly that cannot execute tests, which would pass every run, and verifies the
+    /// baseline otherwise.
+    /// </summary>
+    /// <returns>The assembly the baseline passed with, or <see langword="null" />.</returns>
+    private static async Task<byte[]?> VerifyTestHostAsync(
+        Compilation compilation,
+        ExecutionCliOptions options,
+        TextWriter output,
+        CancellationToken cancellationToken
+    )
+    {
+        var testAssemblyPath = Path.Combine(options.TestOutputDirectory, options.TestAssemblyFileName);
+
+        if (!ProcessTestHostRunner.HasGeneratedEmptyEntryPoint(testAssemblyPath))
+        {
+            return await VerifyBaselineAsync(compilation, options, output, cancellationToken).ConfigureAwait(false);
+        }
+
+        await output
+            .WriteLineAsync(
+                $"Test run failed: '{options.TestAssemblyFileName}' cannot execute tests under 'dotnet exec'. "
+                    + "Its entry point is the empty one Microsoft.NET.Test.Sdk generates, as for an xUnit v2 "
+                    + "project. Use a test project with a runner of its own, for example xUnit v3, TUnit, or the "
+                    + "MSTest or NUnit runner."
+            )
+            .ConfigureAwait(false);
+
+        return null;
     }
 
     /// <summary>

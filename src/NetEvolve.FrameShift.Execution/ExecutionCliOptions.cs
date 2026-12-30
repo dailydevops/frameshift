@@ -126,6 +126,7 @@ internal sealed class ExecutionCliOptions
                                    e.g. MyApp.dll. Recompiled fresh from --source; the copy already in
                                    the output directory is never read.
           {TestAssemblyFlag}             The file name of the test assembly inside that directory.
+                                   xUnit v2 and other projects without a runner of their own are rejected.
           {SourceFlag}              A production source file to compile and generate mutations from.
                                    Repeatable; pass every source file of the production assembly.
           {TimeoutFlag}    The longest one test host run may take before it is killed. The unmutated
