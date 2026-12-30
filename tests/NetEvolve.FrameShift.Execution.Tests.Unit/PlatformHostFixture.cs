@@ -11,7 +11,7 @@ using NetEvolve.FrameShift.Mutations;
 /// <c>Fixture.Suite</c> is a test, run on a new instance, so that its constructor is a fixture. Every started
 /// test is appended to a log, and every started host is counted. A
 /// <c>public static object[] RowsOf(string)</c> of the suite turns a method it returns values for into one data
-/// row per value.
+/// row per value. An obsolete test is skipped.
 /// </summary>
 internal sealed class PlatformHostFixture : IDisposable
 {
@@ -110,6 +110,11 @@ internal sealed class PlatformHostFixture : IDisposable
 
             private static async Task<IProperty> Run(MethodInfo test, object row)
             {
+                if (test.IsDefined(typeof(ObsoleteAttribute)))
+                {
+                    return SkippedTestNodeStateProperty.CachedInstance;
+                }
+
                 File.AppendAllText(__LOG__ + Environment.ProcessId, test.Name + (row == null ? "" : ":" + row) + "\n");
 
                 try

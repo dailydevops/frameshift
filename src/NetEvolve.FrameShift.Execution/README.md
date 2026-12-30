@@ -158,7 +158,8 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
   --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
-                           stop at the first failing test without one.
+                           stop at the first failing test without one. A run whose unmutated
+                           baseline runs no test ends without a score.
   --report-format      The format of the end-of-run report: 'console', 'html', 'markdown' or
                            'github-summary'. Defaults to 'console'.
   --report-path        The file the end-of-run report is written to. Required for 'html';
@@ -166,6 +167,30 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
                            omitted; ignored for 'github-summary', which always appends to the file
                            named by the GITHUB_STEP_SUMMARY environment variable.
 ```
+
+### A test host that runs no test
+
+The run also stops this way when the baseline passes without having run a test, for example because a
+`--test-arg` filter matches nothing or every selected test is skipped. Every mutant would be reported as
+`Survived` otherwise. Which runners exit with `0` then (checked with the versions of
+[Stopping at the first failure](#stopping-at-the-first-failure), TUnit 1.96.0):
+
+| Runner                                           | Filter matches nothing | Every selected test is skipped    | Detected by                                  |
+| ------------------------------------------------ | ---------------------- | --------------------------------- | -------------------------------------------- |
+| Testing Platform: TUnit, xUnit v3, MSTest, NUnit | exit code `8`          | exit code `0`, MSTest 3.10.4: `8` | `--minimum-expected-tests 1` on the baseline |
+| xUnit v3, native runner                          | exit code `0`          | exit code `0`                     | `-xml <file>` on the baseline                |
+
+`--ignore-exit-code 8` or `TESTINGPLATFORM_EXITCODE_IGNORE` turn exit code `8` of the Testing Platform into `0`;
+such a run is detected too. Only the baseline gets these arguments. A runner is recognised by
+`Microsoft.Testing.Platform.dll` or `xunit.v3.core.dll` in the test output and by passing with the argument. An
+`-xml` of `--test-arg` is used instead of a second one, and `--minimum-expected-tests` of `--test-arg` is left as it
+is, so a run that misses it fails the baseline with exit code `9`.
+
+Not detected:
+
+- any other test host, including a hand-written `Main` that runs nothing,
+- `--test-arg` values that only list tests, such as `--list-tests` or `-list tests`,
+- a Testing Platform run that ignores exit code `9`.
 
 ### Switching and rebuilding
 
@@ -444,12 +469,12 @@ frameshift \
 
 The exit code answers "did the run complete", not "did the code pass mutation testing":
 
-| Code  | Meaning                                                                                                 |
-| ----- | ------------------------------------------------------------------------------------------------------- |
-| `0`   | A score was produced, whatever it is.                                                                   |
-| `1`   | The test assembly cannot execute tests, or the unmutated baseline did not compile, failed or timed out. |
-| `2`   | The invocation itself was wrong.                                                                        |
-| `130` | The run was interrupted.                                                                                |
+| Code  | Meaning                                                                                                              |
+| ----- | -------------------------------------------------------------------------------------------------------------------- |
+| `0`   | A score was produced, whatever it is.                                                                                |
+| `1`   | The test assembly cannot execute tests, or the unmutated baseline did not compile, failed, timed out or ran no test. |
+| `2`   | The invocation itself was wrong.                                                                                     |
+| `130` | The run was interrupted.                                                                                             |
 
 Gating a build on a minimum mutation score is a policy decision this tool
 deliberately does not make on a caller's behalf.

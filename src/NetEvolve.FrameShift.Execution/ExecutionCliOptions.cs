@@ -149,7 +149,8 @@ internal sealed class ExecutionCliOptions
                                    processors, at least 1. Use 1 if the tests share ports, databases or
                                    files with fixed paths.
           {TestArgumentFlag}           An argument passed unchanged to every test host. Repeatable. Mutant runs
-                                   stop at the first failing test without one.
+                                   stop at the first failing test without one. A run whose unmutated
+                                   baseline runs no test ends without a score.
           {ReportFormatFlag}      The format of the end-of-run report: '{ConsoleReportFormatValue}', '{HtmlReportFormatValue}',
                                    '{MarkdownReportFormatValue}' or '{GitHubSummaryReportFormatValue}'. Defaults to '{ConsoleReportFormatValue}'.
           {ReportPathFlag}        The file the end-of-run report is written to. Required for
