@@ -470,6 +470,42 @@ public class ExecutionCliOptionsTests
     }
 
     [Test]
+    [Arguments("Other.cs")]
+    [Arguments("Missing.cs")]
+    public async Task TryParse_MutateFileThatIsNoSource_Fails(string fileName)
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-options-");
+        var sourcePath = Path.Combine(directory.FullName, "Source.cs");
+        var mutatePath = Path.Combine(directory.FullName, fileName);
+
+        try
+        {
+            await File.WriteAllTextAsync(sourcePath, "class C;").ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Other.cs"), "class D;")
+                .ConfigureAwait(false);
+
+            var parsed = ExecutionCliOptions.TryParse(
+                [.. ValidArgs(sourcePath, directory.FullName), "--mutate", mutatePath],
+                out var options,
+                out var error
+            );
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(parsed).IsFalse();
+                _ = await Assert.That(options).IsNull();
+                _ = await Assert
+                    .That(error)
+                    .IsEqualTo($"The file '{mutatePath}' given to '--mutate' is not one of the '--source' files.");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Usage_MatchesTheSnapshot() => await Verify(ExecutionCliOptions.Usage).ConfigureAwait(false);
 
     [Test]
