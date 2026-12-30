@@ -15,7 +15,9 @@ using TUnit.Core;
 /// Compares the single schemata assembly of <see cref="MutantSchemataBuilder" /> against the original and
 /// against the per-mutant build of every mutant it includes, by really executing all of them.
 /// </summary>
-[NotInParallel(nameof(MutantSchemataBuilderTests))]
+// Alone, not only one at a time: Run sets the variable of the active mutant in this process, and every test host
+// that another test starts meanwhile inherits it.
+[NotInParallel]
 public class MutantSchemataBuilderTests
 {
     private static readonly Lazy<Fixture> _fixture = new Lazy<Fixture>(() => Build(SchemataFixture.Subject));
