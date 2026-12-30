@@ -6,7 +6,7 @@ using NetEvolve.FrameShift.Mutations;
 
 /// <summary>
 /// Executes one switched mutant against the tests that reach it, one request per test, fastest first, and stops
-/// at the first failure.
+/// at the first failure. When the tests are not all that can kill the mutant, only such a failure is a result.
 /// </summary>
 internal static class SelectedTestRun
 {
@@ -41,7 +41,8 @@ internal static class SelectedTestRun
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new MutantExecutionResult(mutation, MutantVerdict.Timeout, failure: null);
+            // The whole suite might fail before it hangs.
+            return selected.Complete ? new MutantExecutionResult(mutation, MutantVerdict.Timeout, failure: null) : null;
         }
         catch (IOException)
         {
@@ -74,7 +75,7 @@ internal static class SelectedTestRun
             }
         }
 
-        return await session.ExitAsync(cancellationToken).ConfigureAwait(false)
+        return selected.Complete && await session.ExitAsync(cancellationToken).ConfigureAwait(false)
             ? new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
             : null;
     }

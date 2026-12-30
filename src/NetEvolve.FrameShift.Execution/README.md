@@ -176,18 +176,22 @@ switched mutant and runs only those. This is on by default and cannot be turned 
    failure.
 
 ```text
-7 test(s) recorded one at a time; 29 switched mutant(s) run only the tests that reach them, 16 run the full suite.
+7 test(s) recorded one at a time; 29 switched mutant(s) run only the tests that reach them, 6 run those first and the full suite unless one fails, 10 run the full suite.
 ```
 
-A mutant runs the full suite, as described above, when it is reached
+For some mutants the tests reaching them may not be all that can kill them, namely when a mutant is reached
 
 - in a static initializer,
 - without the test method on the stack: in a fixture, a set up or tear down method, a test class
-  constructor, a data source, on a thread or task of its own, in a child process, or after an `await` in a
-  method other than the test method,
-- by no test on its own although the full suite reaches it,
+  constructor, a data source, on the thread pool, on a thread or task of its own, in a child process, or after
+  an `await` in a method other than the test method.
 
-and when it is built on its own. It also runs the full suite when its selected run gives no result, for example
+Whether a test waits for such work cannot be told. So the reaching tests run first, and only a failure among them
+counts: the mutant is `Killed`. Otherwise, a timeout included, the full suite runs as described above and decides.
+Such a mutant runs the full suite straight away when more than half of the tests reach it.
+
+A mutant also runs the full suite straight away when no test on its own reaches it although the full suite does,
+and when it is built on its own. It runs the full suite as well when its selected run gives no result, for example
 because the host is lost or a test is missing. The timeout of a selected run is derived like the
 [timeout per mutant](#timeout-per-mutant), from the time the recording runs of its tests took, host starts
 included, and is never longer.
