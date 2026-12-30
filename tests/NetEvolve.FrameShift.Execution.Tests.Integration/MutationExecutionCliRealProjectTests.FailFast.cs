@@ -95,6 +95,9 @@ public partial class MutationExecutionCliRealProjectTests
                 .ConfigureAwait(false);
             var (score, output, verdicts, runs) = await RunFailFastAsync(sourcePath, testOutputDirectory, log, true)
                 .ConfigureAwait(false);
+            // The default: stopping early together with running only the tests that reach a mutant.
+            var (_, _, selectedVerdicts, _) = await RunFailFastAsync(sourcePath, testOutputDirectory, log, true, true)
+                .ConfigureAwait(false);
 
             var switchedFull = fullRuns.Where(run => run.Key is not ("unset" or "0")).ToList();
             var switchedEarly = runs.Where(run => run.Key is not ("unset" or "0")).ToList();
@@ -103,6 +106,7 @@ public partial class MutationExecutionCliRealProjectTests
             {
                 _ = await Assert.That(output).Contains($"Mutant runs stop at the first failing test: {argument}");
                 _ = await Assert.That(string.Join('\n', verdicts)).IsEqualTo(string.Join('\n', fullVerdicts));
+                _ = await Assert.That(string.Join('\n', selectedVerdicts)).IsEqualTo(string.Join('\n', fullVerdicts));
                 _ = await Assert.That(score.Killed).IsGreaterThan(0);
                 _ = await Assert.That(score.Survived).IsGreaterThan(0);
                 _ = await Assert.That(score.TimedOut).IsEqualTo(0);
@@ -157,7 +161,7 @@ public partial class MutationExecutionCliRealProjectTests
         string Output,
         List<string> Verdicts,
         Dictionary<string, int> Runs
-    )> RunFailFastAsync(string sourcePath, string testOutputDirectory, string log, bool stop)
+    )> RunFailFastAsync(string sourcePath, string testOutputDirectory, string log, bool stop, bool select = false)
     {
         foreach (var file in Directory.GetFiles(log))
         {
@@ -185,6 +189,7 @@ public partial class MutationExecutionCliRealProjectTests
         _ = await Assert.That(error).IsNull();
 
         options!.StopAtFirstFailure = stop;
+        options.SelectTests = select;
         using var output = new StringWriter();
         var score = (await MutationExecutionCli.RunAsync(options, output).ConfigureAwait(false))!;
         var text = output.ToString();

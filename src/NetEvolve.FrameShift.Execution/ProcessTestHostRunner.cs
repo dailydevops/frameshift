@@ -98,7 +98,7 @@ internal static class ProcessTestHostRunner
         }
     }
 
-    private static ProcessStartInfo CreateStartInfo(
+    internal static ProcessStartInfo CreateStartInfo(
         string assemblyPath,
         ImmutableArray<string> arguments,
         int? activeMutant

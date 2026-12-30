@@ -126,7 +126,7 @@ public partial class SwitchedExecutionTests
 
             using (Assert.Multiple())
             {
-                _ = await Assert.That(output.ToString()).IsEmpty();
+                _ = await Assert.That(output.ToString()).DoesNotContain("Warning:");
                 _ = await Assert.That(differences).IsEmpty();
                 _ = await Assert.That(result.Unchanged).IsEqualTo(skipped);
             }

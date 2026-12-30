@@ -95,6 +95,12 @@ internal sealed class ExecutionCliOptions
     public bool StopAtFirstFailure { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a switched mutant runs only the tests that reach it, see
+    /// <see cref="TestSelection" />. There is no flag for it: tests switch it off to observe full suite runs.
+    /// </summary>
+    public bool SelectTests { get; set; } = true;
+
+    /// <summary>
     /// Gets the format the end-of-run report is written in. Defaults to <see cref="ReportFormat.Console" />.
     /// </summary>
     public ReportFormat ReportFormat { get; }
