@@ -22,7 +22,7 @@ using NetEvolve.FrameShift.Mutations;
 /// </item>
 /// <item>
 /// <description>
-/// <see cref="ExecuteViaTestHostAsync" />/<see cref="RunViaTestHostAsync" /> instead run a real,
+/// <see cref="ExecuteViaTestHostAsync" /> instead runs a real,
 /// already-built test project's own test host as a subprocess, against a copy of its build output with
 /// only the production assembly swapped for the mutant. This is test-framework agnostic - it reads
 /// nothing but the process exit code - and is the shape a real build-time or CI gate would actually use,
@@ -244,63 +244,6 @@ internal static class MutationExecutionEngine
                 Stopwatch.GetElapsedTime(workspaceStart, hostStart) + Stopwatch.GetElapsedTime(cleanupStart)
             );
         }
-    }
-
-    /// <summary>
-    /// Builds and executes a batch of mutants against the same real test host, aggregating the results
-    /// into a <see cref="MutationScore" />.
-    /// </summary>
-    /// <param name="compilation">The unmutated compilation every mutation is applied to.</param>
-    /// <param name="mutations">The candidate mutations to execute.</param>
-    /// <param name="originalTree">The unmutated syntax tree containing every mutation's original node.</param>
-    /// <param name="testOutputDirectory">
-    /// The build output directory of the test project, see <see cref="ExecuteViaTestHostAsync" />.
-    /// </param>
-    /// <param name="productionAssemblyFileName">
-    /// The file name (not a path) of the production assembly inside <paramref name="testOutputDirectory" />.
-    /// </param>
-    /// <param name="testAssemblyFileName">
-    /// The file name (not a path) of the test assembly inside <paramref name="testOutputDirectory" />.
-    /// </param>
-    /// <param name="timeout">The time to wait for the test host of every mutant before it is killed.</param>
-    /// <param name="cancellationToken">A token observed between mutants.</param>
-    /// <returns>The aggregated score.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="mutations" /> is <see langword="null" />.</exception>
-    public static async Task<MutationScore> RunViaTestHostAsync(
-        Compilation compilation,
-        IEnumerable<Mutation> mutations,
-        SyntaxTree originalTree,
-        string testOutputDirectory,
-        string productionAssemblyFileName,
-        string testAssemblyFileName,
-        TimeSpan timeout,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ArgumentNullException.ThrowIfNull(mutations);
-
-        var results = new List<MutantExecutionResult>();
-
-        foreach (var mutation in mutations)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            results.Add(
-                await ExecuteViaTestHostAsync(
-                        compilation,
-                        mutation,
-                        originalTree,
-                        testOutputDirectory,
-                        productionAssemblyFileName,
-                        testAssemblyFileName,
-                        timeout,
-                        cancellationToken: cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            );
-        }
-
-        return MutationScore.FromResults(results);
     }
 
     /// <summary>

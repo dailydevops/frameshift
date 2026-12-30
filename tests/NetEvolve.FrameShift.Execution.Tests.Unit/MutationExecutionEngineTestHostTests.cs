@@ -156,7 +156,7 @@ public class MutationExecutionEngineTestHostTests
     }
 
     [Test]
-    public async Task RunViaTestHostAsync_BothMutations_AggregatesIntoTheExpectedScore()
+    public async Task ExecuteViaTestHostAsync_BothMutations_AggregateIntoTheExpectedScore()
     {
         const string testHostSource = """
             var calculator = new Fixture.Calculator();
@@ -172,17 +172,26 @@ public class MutationExecutionEngineTestHostTests
             FindMutation(tree, semanticModel, "AlwaysZero", "0 => 1"),
         };
 
-        var score = await MutationExecutionEngine
-            .RunViaTestHostAsync(
-                compilation,
-                mutations,
-                tree,
-                workspace.Directory,
-                ProductionAssemblyFileName,
-                TestHostAssemblyFileName,
-                DefaultTimeout
-            )
-            .ConfigureAwait(false);
+        var results = new List<MutantExecutionResult>();
+
+        foreach (var mutation in mutations)
+        {
+            results.Add(
+                await MutationExecutionEngine
+                    .ExecuteViaTestHostAsync(
+                        compilation,
+                        mutation,
+                        tree,
+                        workspace.Directory,
+                        ProductionAssemblyFileName,
+                        TestHostAssemblyFileName,
+                        DefaultTimeout
+                    )
+                    .ConfigureAwait(false)
+            );
+        }
+
+        var score = MutationScore.FromResults(results);
 
         using (Assert.Multiple())
         {
