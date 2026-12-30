@@ -1,4 +1,3 @@
-#if FRAMESHIFT_XUNIT_V3
 namespace NetEvolve.FrameShift.Tests.Integration;
 
 using System.Collections.Immutable;
@@ -27,12 +26,6 @@ using TUnit.Core;
 /// before anybody trusts it (<c>FSH0003</c>). The manifest the tests feed back in is always the one
 /// <see cref="TestSurfaceManifestWriter" /> produces for the very compilation under analysis, so that no
 /// expectation depends on a hand-written documentation comment id.
-/// </para>
-/// <para>
-/// The whole file is compiled only where <c>FRAMESHIFT_XUNIT_V3</c> is defined, because
-/// <c>xunit.v3.core</c> ships no assets for net6.0 and net7.0 and no reference set can be built for
-/// version 3 there. That guard is the only asymmetry between the two suites: version 2 has assets
-/// everywhere and is therefore covered on all eight target frameworks.
 /// </para>
 /// <para>
 /// The expectation the split exists for is that the v3 analyzer is completely silent on a project that
@@ -542,4 +535,3 @@ public class XunitV3TestSurfaceAnalyzerTests
         + "' could not be read: "
         + detail;
 }
-#endif

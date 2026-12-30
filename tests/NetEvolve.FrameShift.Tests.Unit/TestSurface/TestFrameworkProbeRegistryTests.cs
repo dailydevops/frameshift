@@ -45,11 +45,7 @@ internal sealed class TestFrameworkProbeRegistryTests
     /// wherever xUnit.net v3 ships assets, and the same order without that one entry on net6.0 and net7.0,
     /// where <see cref="TestFramework.All" /> cannot include it.
     /// </summary>
-#if FRAMESHIFT_XUNIT_V3
     private const string EveryFrameworkOrder = DocumentedOrder;
-#else
-    private const string EveryFrameworkOrder = "TUnit, xUnit v2, NUnit, MSTest";
-#endif
 
     private const string PlainSource = """
         namespace Fixture;
@@ -133,9 +129,7 @@ internal sealed class TestFrameworkProbeRegistryTests
     [Test]
     [Arguments(TestFramework.TUnit, "TUnit")]
     [Arguments(TestFramework.XunitV2, "xUnit v2")]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(TestFramework.XunitV3, "xUnit v3")]
-#endif
     [Arguments(TestFramework.NUnit, "NUnit")]
     [Arguments(TestFramework.MSTest, "MSTest")]
     public async Task Matching_CompilationOfASingleFramework_ReturnsOnlyThatProbe(
@@ -160,10 +154,8 @@ internal sealed class TestFrameworkProbeRegistryTests
     [Arguments(TestFramework.MSTest, TestFramework.XunitV2, "xUnit v2, MSTest")]
     [Arguments(TestFramework.MSTest, TestFramework.NUnit, "NUnit, MSTest")]
     [Arguments(TestFramework.XunitV2, TestFramework.TUnit, "TUnit, xUnit v2")]
-#if FRAMESHIFT_XUNIT_V3
     [Arguments(TestFramework.MSTest, TestFramework.XunitV3, "xUnit v3, MSTest")]
     [Arguments(TestFramework.XunitV3, TestFramework.TUnit, "TUnit, xUnit v3")]
-#endif
     public async Task Matching_CompilationOfSeveralFrameworks_ReturnsThemInRegistryOrder(
         TestFramework first,
         TestFramework second,
@@ -175,7 +167,6 @@ internal sealed class TestFrameworkProbeRegistryTests
         _ = await Assert.That(Describe(TestFrameworkProbeRegistry.Matching(compilation))).IsEqualTo(expected);
     }
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// The case the version split exists for: one project referencing both major versions of xUnit.net is
     /// matched by both xUnit entries and by nothing else, in registry order — so version 2 leads the
@@ -191,7 +182,6 @@ internal sealed class TestFrameworkProbeRegistryTests
             .That(Describe(TestFrameworkProbeRegistry.Matching(compilation)))
             .IsEqualTo("xUnit v2, xUnit v3");
     }
-#endif
 
     /// <summary>
     /// Three frameworks at once, referenced in an order that is the reverse of the registry's.
@@ -266,11 +256,9 @@ internal sealed class TestFrameworkProbeRegistryTests
             Describe(Create(PlainSource, TestFramework.MSTest, TestFramework.XunitV2)),
             Describe(Create(PlainSource, TestFramework.MSTest, TestFramework.NUnit)),
             Describe(Create(PlainSource, TestFramework.XunitV2, TestFramework.TUnit)),
-#if FRAMESHIFT_XUNIT_V3
             Describe(Create(PlainSource, TestFramework.MSTest, TestFramework.XunitV3)),
             Describe(Create(PlainSource, TestFramework.XunitV3, TestFramework.TUnit)),
             Describe(Create(PlainSource, TestFramework.XunitV3, TestFramework.XunitV2)),
-#endif
             Describe(Create(PlainSource, TestFramework.MSTest, TestFramework.NUnit, TestFramework.TUnit)),
             Describe(
                 Create(

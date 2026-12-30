@@ -121,7 +121,7 @@ public class RegexPatternMutatorBaseTests
         }
         """;
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const string GeneratedRegexSource = """
         namespace Fixtures;
 
@@ -356,7 +356,7 @@ public class RegexPatternMutatorBaseTests
         _ = await Assert.That(Describe(mutations)).IsEqualTo("probe.good | pattern '^a$' => 'a$'");
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// The pattern of <c>[GeneratedRegex]</c> is an attribute argument and therefore has to stay a compile
     /// time constant, which it does: the replacement is an ordinary string literal like the original. The

@@ -415,7 +415,7 @@ dotnet_diagnostic.FSH0006.severity = warning
   `analyzers/dotnet/cs/` fallback, so a toolchain below 4.8.0 loads nothing. `netstandard2.0` is used for
   all three because that is the one target every compiler host can load - the .NET Core-based build
   server of the .NET SDK, the .NET Framework-based one inside Visual Studio, and `csc` on either. Each
-  variant is exercised by the same test suite: the test projects multi-target `net6.0` through `net10.0`
+  variant is exercised by the same test suite: the test projects multi-target `net8.0` through `net11.0`
   and, on Windows, additionally `net472`, `net48` and `net481`, with each target framework referencing
   the Roslyn variant that is the oldest coherent, real-world SDK/VS pairing for its era.
 - A test project using TUnit, xUnit v2, xUnit v3, NUnit or MSTest (3 or 4). Every framework version has

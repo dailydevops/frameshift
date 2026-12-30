@@ -41,9 +41,7 @@ using TUnit.Core;
 /// exotic. Both versions declare <c>Xunit.FactAttribute</c> under the identical metadata name, in
 /// <c>xunit.core</c> and in <c>xunit.v3.core</c>, and a project may reference both at once. Then two probes
 /// match one compilation, they may describe the same <c>[Fact]</c> method, and the developer must still
-/// read one <c>FSH0004</c> per offending test and one <c>FSH0003</c> for the manifest. Those expectations
-/// are guarded by <c>FRAMESHIFT_XUNIT_V3</c>, because <c>xunit.v3.core</c> ships no assets for net6.0 and
-/// net7.0; everything else in this class runs on all eight target frameworks.
+/// read one <c>FSH0004</c> per offending test and one <c>FSH0003</c> for the manifest.
 /// </para>
 /// <para>
 /// The counting is done over the five test-surface analyzers, not over every analyzer FrameShift ships.
@@ -71,7 +69,6 @@ public class MixedFrameworkTestSurfaceTests
     private const string TUnitCoveringTestName = "TUnitAdd_ExercisesProduction";
     private const string NUnitCoveringTestName = "NUnitSubtract_ExercisesProduction";
 
-#if FRAMESHIFT_XUNIT_V3
     private const string XunitV2LocalOnlyTestName = "XunitV2LocalStateOnly_TouchesNoProduction";
     private const string XunitV3LocalOnlyTestName = "XunitV3LocalStateOnly_TouchesNoProduction";
     private const string BothVersionsLocalOnlyTestName = "BothVersionsLocalStateOnly_TouchesNoProduction";
@@ -84,7 +81,6 @@ public class MixedFrameworkTestSurfaceTests
     /// declarations make every mention of the name a CS0433, and the fixture could not name either version.
     /// </summary>
     private const string XunitV3Alias = "xunitv3";
-#endif
 
     private const string StaleDetail = "stale";
     private const string MalformedManifest = "not-a-test-surface-manifest\n";
@@ -285,7 +281,6 @@ public class MixedFrameworkTestSurfaceTests
         }
         """;
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// A project that references both major versions of xUnit.net at once, which is where the risk of the
     /// version split lives: two registry entries match one compilation, and both may describe the same
@@ -349,7 +344,6 @@ public class MixedFrameworkTestSurfaceTests
             }
         }
         """;
-#endif
 
     [Test]
     public async Task Fixtures_EveryCompilation_CompilesWithoutErrors()
@@ -363,9 +357,7 @@ public class MixedFrameworkTestSurfaceTests
             Describe(CreateXunitAndNUnitTest()),
             Describe(CreateNUnitAndMSTestTest()),
             Describe(CreateEveryFrameworkReferencedTest()),
-#if FRAMESHIFT_XUNIT_V3
             Describe(CreateBothXunitVersionsTest()),
-#endif
         };
 
         _ = await Assert
@@ -636,7 +628,6 @@ public class MixedFrameworkTestSurfaceTests
         _ = await Assert.That(diagnostics.Length).IsEqualTo(1);
     }
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// The expectation the version split has to earn. Two probes match this compilation and both of them
     /// describe <c>BothVersionsLocalStateOnly_TouchesNoProduction</c>, so a shared analysis that reported
@@ -775,7 +766,6 @@ public class MixedFrameworkTestSurfaceTests
 
         _ = await Assert.That(occurrences).IsEqualTo(1);
     }
-#endif
 
     /// <summary>
     /// None of the mixed shapes may make an analyzer throw, which Roslyn would otherwise hide behind an
@@ -823,11 +813,9 @@ public class MixedFrameworkTestSurfaceTests
         builder.Add((twoFrameworks, CreateManifest(twoFrameworks, TUnitTestFrameworkProbe.Instance)));
         builder.Add((threeFrameworks, CreateManifest(threeFrameworks, TUnitTestFrameworkProbe.Instance)));
 
-#if FRAMESHIFT_XUNIT_V3
         var bothVersions = CreateBothXunitVersionsTest();
 
         builder.Add((bothVersions, CreateManifest(bothVersions, XunitV2TestFrameworkProbe.Instance)));
-#endif
 
         return builder.ToImmutable();
     }
@@ -858,7 +846,6 @@ public class MixedFrameworkTestSurfaceTests
     private static CSharpCompilation CreateReferencedButUnusedFrameworkTest() =>
         CreateTest(ReferencedButUnusedFrameworkSource, TestFramework.TUnit, TestFramework.NUnit);
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// Builds a test assembly that references xUnit.net v2 globally and xUnit.net v3 under an extern alias,
     /// which is the only way one fixture can name the <c>[Fact]</c> attribute of both major versions.
@@ -887,7 +874,6 @@ public class MixedFrameworkTestSurfaceTests
 
         return global.AddRange(aliased);
     }
-#endif
 
     /// <summary>
     /// Builds the test assembly against the production assembly and the assemblies of several test
@@ -1013,7 +999,6 @@ public class MixedFrameworkTestSurfaceTests
         return builder.ToImmutable();
     }
 
-#if FRAMESHIFT_XUNIT_V3
     /// <summary>
     /// Runs every analyzer FrameShift ships over the compilation, the production-side
     /// <see cref="MutationCoverageAnalyzer" /> included, and returns everything they reported. No manifest
@@ -1032,7 +1017,6 @@ public class MixedFrameworkTestSurfaceTests
 
         return builder.ToImmutable();
     }
-#endif
 
     private static async Task<ImmutableArray<Diagnostic>> RunEveryAnalyzerOfIdAsync(
         Compilation compilation,

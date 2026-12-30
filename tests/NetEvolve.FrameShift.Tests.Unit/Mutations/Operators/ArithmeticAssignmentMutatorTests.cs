@@ -403,7 +403,7 @@ public class ArithmeticAssignmentMutatorTests
         }
         """;
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const string ConstrainedGenericSource = """
         namespace Fixtures;
 
@@ -806,7 +806,7 @@ public class ArithmeticAssignmentMutatorTests
     [Arguments("decimal", "/*!*/total += value;", "add-assign")]
     [Arguments("char", "/*!*/total += value;", "add-assign")]
     [Arguments("int?", "/*!*/total += value;", "add-assign")]
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     [Arguments("System.IntPtr", "/*!*/total /= value;", "divide-assign")]
 #endif
     [Arguments("double", "checked { /*!*/total *= value; }", "multiply-assign")]
@@ -912,7 +912,7 @@ public class ArithmeticAssignmentMutatorTests
             .IsEquivalentTo(expectedIds);
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     /// <summary>
     /// The operator is declared on the constraint interface, and that interface declares nothing but its own
     /// operator, so no counterpart is found and the assignment stays unmutated.

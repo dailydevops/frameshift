@@ -1429,9 +1429,13 @@ public class MutationCoverageAnalyzerTests
         }
 
         var start = marker + TestMethodMarker.Length;
-        var end = message.IndexOf('\'', start);
+        var end = start;
+        while (end < message.Length && message[end] != '\'')
+        {
+            end++;
+        }
 
-        return end < 0 ? message.Substring(start) : message.Substring(start, end - start);
+        return message.Substring(start, end - start);
     }
 
     private static string Describe(ImmutableArray<Diagnostic> diagnostics, string id) =>

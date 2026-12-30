@@ -53,7 +53,7 @@ public class RegexPatternValidityTests
         "RegexParseException",
     ];
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     private const int AdditionalFailureShapes = 3;
 #else
     private const int AdditionalFailureShapes = 1;
@@ -198,7 +198,7 @@ public class RegexPatternValidityTests
         _ = RegexPatternValidity.IsValid("abc", (RegexOptions)0x8000, out var optionError);
         errors.Add(optionError ?? string.Empty);
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
         _ = RegexPatternValidity.IsValid(@"(a)\1", RegexOptions.NonBacktracking, out var unsupportedError);
         errors.Add(unsupportedError ?? string.Empty);
 
@@ -256,7 +256,7 @@ public class RegexPatternValidityTests
         }
     }
 
-#if NET7_0_OR_GREATER
+#if !NETFRAMEWORK
     // RegexOptions.NonBacktracking arrived with .NET 7. On net6.0 and the classic targets the enum member
     // does not exist, and the bit is reported as an undefined option value instead, which
     // IsValid_UndefinedOptionValue_ReturnsFalseWithError already covers on every framework.
