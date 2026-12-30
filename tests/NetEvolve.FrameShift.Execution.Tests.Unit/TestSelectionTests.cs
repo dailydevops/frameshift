@@ -323,6 +323,178 @@ public class TestSelectionTests
         }
     }
 
+    // The second row of Rows is named after its host. Outside a recording run it also asserts on Direct, which One
+    // only weakly does: what the row reaches cannot be taken from its recording either.
+    private const string ChangingRowProduction = """
+        namespace Fixture;
+
+        public static class Subject
+        {
+            public static int Direct(int a) => a + 1;
+
+            public static int Stable(int a) => a + 3;
+
+            public static int Changing(int a) => a + 5;
+        }
+        """;
+
+    private const string ChangingRowSuite = """
+        namespace Fixture;
+
+        using System;
+
+        public sealed class Suite
+        {
+            public static object[] RowsOf(string method) =>
+                method == "Rows" ? new object[] { "stable", "host" + Environment.ProcessId } : null;
+
+            public void One() => Check(Subject.Direct(2) > 0);
+
+            public void Unrelated() { }
+
+            public void Rows(string row)
+            {
+                // Slower than One, which therefore runs first.
+                System.Threading.Thread.Sleep(500);
+                Check(row == "stable" ? Subject.Stable(1) == 4 : Subject.Changing(1) == 6);
+
+                if (row != "stable" && Environment.GetEnvironmentVariable("FRAMESHIFT_TEST_METHOD") is null)
+                    Check(Subject.Direct(2) == 3);
+            }
+
+            private static void Check(bool condition) { if (!condition) throw new Exception("failed"); }
+        }
+        """;
+
+    [Test]
+    public async Task ExecuteAsync_RowNamedDifferentlyInEveryHost_SelectsTheOtherTestsAndRunsEveryRowOfItsMethod()
+    {
+        using var fixture = await PlatformHostFixture
+            .CreateAsync(ChangingRowProduction, ChangingRowSuite)
+            .ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        _ = fixture.TakeStartedTests();
+
+        var runs = await CompareAsync(fixture, execution).ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(output.ToString()).Contains("3 test(s) recorded one at a time;");
+            _ = await Assert
+                .That(output.ToString())
+                .Contains("A test of 1 method(s) was not found again in a new test host; all their rows run together.");
+            _ = await Assert.That(runs.Where(run => run.Expected != run.Actual)).IsEmpty();
+
+            // Never the unrelated test, and both rows unless a test run before them kills the mutant.
+            _ = await Assert
+                .That(runs.Where(run => run.Started.Contains("Unrelated", StringComparison.Ordinal)))
+                .IsEmpty();
+
+            foreach (var run in runs.Where(run => run.Actual == MutantVerdict.Survived || Is(run, "a + 3")))
+            {
+                _ = await Assert.That(run.Started).Contains("Rows:stable");
+            }
+
+            // One reaches only Direct.
+            _ = await Assert
+                .That(runs.Where(run => run.Started.Contains("One", StringComparison.Ordinal)))
+                .IsNotEmpty();
+            _ = await Assert
+                .That(runs.Where(run => Is(run, "a + 3") && run.Started.Contains("One", StringComparison.Ordinal)))
+                .IsEmpty();
+            _ = await Assert
+                .That(runs.Where(run => Is(run, "a + 5") && run.Actual == MutantVerdict.Killed))
+                .IsNotEmpty();
+        }
+    }
+
+    [Test]
+    public async Task ExecuteAsync_RowsNamedDifferentlyOnlyWithAMutant_RunsTheFullSuite()
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        // With a mutant, the name of the row that reaches it is given to the other one.
+        const string suite = """
+            namespace Fixture;
+
+            using System;
+
+            public sealed class Suite
+            {
+                public static object[] RowsOf(string method)
+                {
+                    var mutated = Environment.GetEnvironmentVariable("FRAMESHIFT_ACTIVE_MUTANT") is { } id && id != "0";
+                    return method != "Rows" ? null
+                        : mutated ? new object[] { new Row("first", false), new Row("third", true) }
+                        : new object[] { new Row("first", true), new Row("second", false) };
+                }
+
+                public void Rows(Row row) { if (row.Reaches && Subject.F(1) != 2) throw new Exception("failed"); }
+
+                public void Other() { }
+            }
+
+            public sealed record Row(string Name, bool Reaches)
+            {
+                public override string ToString() => Name;
+            }
+            """;
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        _ = fixture.TakeStartedTests();
+        var (mutation, tree) = fixture.Mutations[0];
+
+        var result = await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(output.ToString()).Contains("5 switched mutant(s) run only the tests");
+            _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.Killed);
+            _ = await Assert.That(fixture.TakeStartedTests()).IsEquivalentTo(["Rows:first", "Rows:third", "Other"]);
+        }
+    }
+
+    [Test]
+    public async Task PrepareAsync_WhenATestIsNotFoundAgain_SaysSo()
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        // The host recording a test has no row of it.
+        const string suite = """
+            namespace Fixture;
+
+            using System;
+
+            public sealed class Suite
+            {
+                public static object[] RowsOf(string method) =>
+                    Environment.GetEnvironmentVariable("FRAMESHIFT_TEST_METHOD") is null
+                        ? new object[] { 1 }
+                        : new object[0];
+
+                public void Rows(int value) { if (Subject.F(value) != 2) throw new Exception(); }
+            }
+            """;
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+
+        _ = await Assert
+            .That(output.ToString())
+            .Contains("the test 'Fixture.Suite.Rows(System.Int32)' was not found again in a new test host");
+    }
+
     // Module initializers stand in for hosts that do not speak the protocol.
     [Test]
     [Arguments("the test host exited without connecting", "System.Environment.Exit(0);")]

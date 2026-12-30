@@ -62,7 +62,7 @@ internal static class SelectedTestRun
 
         foreach (var test in selected.Tests)
         {
-            var results = await session.RunTestsAsync(tests[test], cancellationToken).ConfigureAwait(false);
+            var results = await session.RunTestsAsync(test.FindIn(tests), cancellationToken).ConfigureAwait(false);
 
             if (results is not { } conclusive)
             {

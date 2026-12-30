@@ -61,7 +61,8 @@ internal sealed class TestSelection
         {
             var context = new RecordingContext(options, assemblyBytes, workspaces);
             var tests = await context.ListAsync(cancellationToken).ConfigureAwait(false);
-            var runs = await RunEachAsync(context, tests, options.Workers, cancellationToken).ConfigureAwait(false);
+            var (runs, changing) = await RunAllAsync(context, tests, options.Workers, cancellationToken)
+                .ConfigureAwait(false);
             var lost = recording.Read(ExecutionRecording.FilePattern);
 
             if (reached is null || lost is null)
@@ -73,17 +74,7 @@ internal sealed class TestSelection
             var full = new HashSet<int>(lost);
             full.UnionWith(runs.SelectMany(run => run.Outside));
             var selection = Select(ids, full, runs);
-            var complete = selection._tests.Values.Count(tests => tests.Complete);
-
-            return (
-                selection,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{tests.Count} test(s) recorded one at a time; {complete} switched mutant(s) run only the "
-                        + $"tests that reach them, {selection._tests.Count - complete} run those first and the full "
-                        + $"suite unless one fails, {ids.Length - selection._tests.Count} run the full suite."
-                )
-            );
+            return (selection, Describe(selection, runs.Count, ids.Length, changing));
         }
         catch (IOException exception)
         {
@@ -100,6 +91,24 @@ internal sealed class TestSelection
                 workspace.Dispose();
             }
         }
+    }
+
+    private static string Describe(TestSelection selection, int tests, int mutants, int changing)
+    {
+        var complete = selection._tests.Values.Count(selected => selected.Complete);
+        var message = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{tests} test(s) recorded one at a time; {complete} switched mutant(s) run only the "
+                + $"tests that reach them, {selection._tests.Count - complete} run those first and the full "
+                + $"suite unless one fails, {mutants - selection._tests.Count} run the full suite."
+        );
+
+        return changing == 0
+            ? message
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{message} A test of {changing} method(s) was not found again in a new test host; all their rows run together."
+            );
     }
 
     private static (TestSelection?, string) Unavailable(string reason) =>
@@ -135,14 +144,53 @@ internal sealed class TestSelection
         return null;
     }
 
-    private static async Task<IReadOnlyList<TestRecord>> RunEachAsync(
+    // Records every test, and every row of a method together when one of its rows is not found again.
+    private static async Task<(IReadOnlyList<TestRecord> Runs, int Changing)> RunAllAsync(
         RecordingContext context,
-        IReadOnlyList<TestIdentity> tests,
+        IReadOnlyList<TestUnit> tests,
         int workers,
         CancellationToken cancellationToken
     )
     {
-        var runs = new TestRecord[tests.Count];
+        var runs = await RunEachAsync(context, tests, workers, cancellationToken).ConfigureAwait(false);
+        var methods = tests
+            .Where((_, index) => runs[index] is null)
+            // Without their names, the rows of a method cannot be told from other tests.
+            .Select(test =>
+                test.Type.Length > 0 && test.Method.Length > 0
+                    ? test with
+                    {
+                        DisplayName = null,
+                        ListedNames = [],
+                    }
+                    : throw NotFound(test)
+            )
+            .DistinctBy(test => (test.Type, test.Method))
+            .ToList();
+        var changed = methods.Select(test => (test.Type, test.Method)).ToHashSet();
+        var rows = await RunEachAsync(context, methods, workers, cancellationToken).ConfigureAwait(false);
+
+        return (
+            [
+                .. runs.OfType<TestRecord>().Where(run => !changed.Contains((run.Test.Type, run.Test.Method))),
+                .. rows.Select((run, index) => run ?? throw NotFound(methods[index])),
+            ],
+            methods.Count
+        );
+    }
+
+    private static IOException NotFound(TestUnit test) =>
+        new IOException($"the test '{test.Name}' was not found again in a new test host");
+
+    // A test that the host recording it does not find has no record.
+    private static async Task<TestRecord?[]> RunEachAsync(
+        RecordingContext context,
+        IReadOnlyList<TestUnit> tests,
+        int workers,
+        CancellationToken cancellationToken
+    )
+    {
+        var runs = new TestRecord?[tests.Count];
         await Parallel
             .ForEachAsync(
                 Enumerable.Range(0, tests.Count),
@@ -160,13 +208,18 @@ internal sealed class TestSelection
 
         foreach (var id in ids)
         {
-            var reaching = runs.Where(run => run.Reached.Contains(id)).OrderBy(run => run.Duration).ToList();
+            var reaching = runs.Where(run => run.Reached.Contains(id)).ToList();
 
             var complete = !full.Contains(id);
 
             // ponytail: running most of the suite twice costs more than a kill saves; tune the half if measured.
             if (reaching.Count > 0 && (complete || reaching.Count * 2 <= runs.Count))
             {
+                // Data that differs per host may reach other code per host, so such a method always runs.
+                reaching =
+                [
+                    .. reaching.Union(runs.Where(run => run.Test.DisplayName is null)).OrderBy(run => run.Duration),
+                ];
                 selected.Add(
                     id,
                     new SelectedTests(
@@ -182,7 +235,7 @@ internal sealed class TestSelection
     }
 
     private sealed record TestRecord(
-        TestIdentity Test,
+        TestUnit Test,
         TimeSpan Duration,
         HashSet<int> Reached,
         HashSet<int> Outside,
@@ -199,7 +252,7 @@ internal sealed class TestSelection
         /// Returns every test of the suite. Throws <see cref="IOException" /> when a host in server mode names
         /// none.
         /// </summary>
-        public async Task<IReadOnlyList<TestIdentity>> ListAsync(CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<TestUnit>> ListAsync(CancellationToken cancellationToken)
         {
             // Nothing is recorded into a directory of its own: what discovery reaches stays unattributed.
             var tests = await RunHostAsync(
@@ -209,7 +262,18 @@ internal sealed class TestSelection
                     },
                     async (session, token) =>
                         (await session.DiscoverTestsAsync(token).ConfigureAwait(false))
-                            .Select(group => group.Key)
+                            .GroupBy(test => (test.Key.Type, test.Key.Method))
+                            .SelectMany(method =>
+                            {
+                                var names = TestUnit.Names(method.SelectMany(test => test));
+
+                                return method.Select(test => new TestUnit(
+                                    method.Key.Type,
+                                    method.Key.Method,
+                                    names,
+                                    test.Key.DisplayName
+                                ));
+                            })
                             .ToList(),
                     cancellationToken
                 )
@@ -219,10 +283,11 @@ internal sealed class TestSelection
         }
 
         /// <summary>
-        /// Runs one test without an active mutant in a new host and returns what it reached. Throws
-        /// <see cref="IOException" /> unless it passes and is recorded completely.
+        /// Runs one test without an active mutant in a new host and returns what it reached, or
+        /// <see langword="null" /> when the host does not find it. Throws <see cref="IOException" /> unless it
+        /// passes and is recorded completely.
         /// </summary>
-        public async Task<TestRecord> RunAsync(TestIdentity test, CancellationToken cancellationToken)
+        public async Task<TestRecord?> RunAsync(TestUnit test, CancellationToken cancellationToken)
         {
             using var recording = ExecutionRecording.Create();
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -238,14 +303,18 @@ internal sealed class TestSelection
                     environment,
                     async (session, token) =>
                     {
-                        var tests = await session.DiscoverTestsAsync(token).ConfigureAwait(false);
-                        var results = await session.RunTestsAsync(tests[test], token).ConfigureAwait(false);
+                        var found = test.FindIn(await session.DiscoverTestsAsync(token).ConfigureAwait(false)).ToList();
+
+                        if (found.Count == 0)
+                        {
+                            return (TimeSpan?)null;
+                        }
+
+                        var results = await session.RunTestsAsync(found, token).ConfigureAwait(false);
 
                         return results is { } passed && !passed.Any(result => result.Failed)
                             ? TimeSpan.FromTicks(passed.Sum(result => result.Duration.Ticks))
-                            : throw new IOException(
-                                $"the test '{test.DisplayName}' does not pass on its own in server mode"
-                            );
+                            : throw new IOException($"the test '{test.Name}' does not pass on its own in server mode");
                     },
                     cancellationToken
                 )
@@ -255,8 +324,9 @@ internal sealed class TestSelection
             var outside = recording.Read(ExecutionRecording.OutsideFilePattern);
 
             return reached is null || outside is null
-                ? throw new IOException("the record of the reached mutants is incomplete")
-                : new TestRecord(test, duration, reached, outside, elapsed);
+                    ? throw new IOException("the record of the reached mutants is incomplete")
+                : duration is { } ran ? new TestRecord(test, ran, reached, outside, elapsed)
+                : null;
         }
 
         /// <summary>

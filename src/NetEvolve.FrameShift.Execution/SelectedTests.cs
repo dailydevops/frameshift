@@ -11,4 +11,4 @@ using System.Collections.Immutable;
 /// Whether no other test can kill the mutant. When <see langword="false" />, only a failure of these tests
 /// counts, and everything else is decided by the whole suite.
 /// </param>
-internal sealed record SelectedTests(ImmutableArray<TestIdentity> Tests, TimeSpan Duration, bool Complete);
+internal sealed record SelectedTests(ImmutableArray<TestUnit> Tests, TimeSpan Duration, bool Complete);
