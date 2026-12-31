@@ -1,5 +1,7 @@
 namespace NetEvolve.FrameShift.Execution;
 
+using System.Buffers;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -17,6 +19,8 @@ using NetEvolve.FrameShift.Mutations.Operators;
 internal static class SchemataEligibility
 {
     private const string MutantAnnotation = "FrameShiftSchemataTarget";
+
+    private static readonly SearchValues<char> _unsafeInFormat = SearchValues.Create("\\\"{}\r\n");
 
     /// <summary>
     /// Returns the candidate of <paramref name="mutant" />, or <see langword="null" /> when it has to be excluded.
@@ -51,10 +55,14 @@ internal static class SchemataEligibility
             ? mutant.Mutation.Replacement.WithTriviaFrom(original)
             : target.ReplaceNode(original, mutant.Mutation.Replacement.WithTriviaFrom(original));
 
-        // Line numbers are observable through [CallerLineNumber], so the copy must not add any line.
-        replacement = replacement.ReplaceTrivia(replacement.DescendantTrivia(), (_, _) => SyntaxFactory.Space);
+        if (NeedsVariable(target, replacement, model))
+        {
+            return null;
+        }
 
-        if (replacement.DescendantTokens().Any(token => token.Text.Contains('\n', StringComparison.Ordinal)))
+        replacement = SingleLine(replacement);
+
+        if (HasMultiLineToken(replacement))
         {
             return null;
         }
@@ -85,12 +93,20 @@ internal static class SchemataEligibility
 
     private static bool IsUnsafeToDuplicate(SyntaxNode target, SemanticModel model) =>
         target.ContainsDirectives
-        // A second copy of a declared variable does not compile, and wrapping loses definite assignment.
-        || target.DescendantNodesAndSelf().Any(node => node is SingleVariableDesignationSyntax)
+        // A second copy of a variable only compiles when its scope ends inside the node.
+        || target
+            .DescendantNodesAndSelf()
+            .Any(node => node is SingleVariableDesignationSyntax && !IsScopedWithin(node, target))
         || IsInsideExpressionTree(target, model)
         || ObservesSourceText(target, model)
-        || NeedsVariable(target, model)
         || (target is ExpressionSyntax expression && IsUnsafeToWrap(expression, model));
+
+    private static bool IsScopedWithin(SyntaxNode node, SyntaxNode target) =>
+        node.Ancestors()
+            .TakeWhile(ancestor => ancestor != target.Parent)
+            .Any(ancestor =>
+                ancestor is BlockSyntax or AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax
+            );
 
     private static bool IsUnsafeToWrap(ExpressionSyntax target, SemanticModel model)
     {
@@ -108,7 +124,10 @@ internal static class SchemataEligibility
             return true;
         }
 
-        if (target.DescendantNodesAndSelf().Any(IsBoundElsewhere) || HasConstantAncestor(target, model))
+        if (
+            target.DescendantNodesAndSelf().Any(node => IsBoundElsewhere(node, target))
+            || HasConstantAncestor(target, model)
+        )
         {
             return true;
         }
@@ -127,7 +146,7 @@ internal static class SchemataEligibility
     /// That is observable for every struct that can change itself, and for arguments passed by reference without
     /// a keyword.
     /// </summary>
-    private static bool NeedsVariable(SyntaxNode target, SemanticModel model)
+    private static bool NeedsVariable(SyntaxNode target, SyntaxNode replacement, SemanticModel model)
     {
         if (target is not ExpressionSyntax expression)
         {
@@ -142,7 +161,28 @@ internal static class SchemataEligibility
             return true;
         }
 
-        return MayBeMutable(model.GetTypeInfo(expression).Type);
+        // A conditional without ref only yields a value in its own build too, as long as the mutant is one as well.
+        // Only where that value is copied: the compiler folds `true ? a : b` to a, which a member could change.
+        var isCopied =
+            SkipParentheses(expression).Parent
+            is EqualsValueClauseSyntax
+                or ArrowExpressionClauseSyntax
+                or ReturnStatementSyntax
+                or AssignmentExpressionSyntax
+                or ArgumentSyntax;
+
+        return !(isCopied && IsValueConditional(expression) && IsValueConditional(replacement))
+            && MayBeMutable(model.GetTypeInfo(expression).Type);
+    }
+
+    private static bool IsValueConditional(SyntaxNode node)
+    {
+        while (node is ParenthesizedExpressionSyntax parenthesized)
+        {
+            node = parenthesized.Expression;
+        }
+
+        return node is ConditionalExpressionSyntax { WhenTrue: not RefExpressionSyntax };
     }
 
     private static bool MayBeMutable(ITypeSymbol? type)
@@ -172,13 +212,18 @@ internal static class SchemataEligibility
     }
 
     /// <summary>
-    /// An <c>out</c> argument, or a <c>.Member</c> whose receiver stands in front of a <c>?.</c> outside the node.
+    /// An <c>out</c> argument, or a <c>.Member</c> whose receiver stands in front of a <c>?.</c> outside
+    /// <paramref name="target" />.
     /// </summary>
-    private static bool IsBoundElsewhere(SyntaxNode node) =>
+    private static bool IsBoundElsewhere(SyntaxNode node, SyntaxNode target) =>
         node switch
         {
             ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword),
-            MemberBindingExpressionSyntax or ElementBindingExpressionSyntax => true,
+            MemberBindingExpressionSyntax or ElementBindingExpressionSyntax => !node.Ancestors()
+                .TakeWhile(ancestor => ancestor != target.Parent)
+                .Any(ancestor =>
+                    ancestor is ConditionalAccessExpressionSyntax access && access.WhenNotNull.Span.Contains(node.Span)
+                ),
             _ => false,
         };
 
@@ -245,10 +290,14 @@ internal static class SchemataEligibility
             return true;
         }
 
-        return target
-                .WithoutTrivia()
-                .DescendantTrivia()
-                .Any(trivia => !string.Equals(trivia.ToString(), " ", StringComparison.Ordinal))
+        // A multi-line literal is rewritten like trivia, see SingleLine.
+        return (
+                HasMultiLineToken(target.WithoutTrivia())
+                || target
+                    .WithoutTrivia()
+                    .DescendantTrivia()
+                    .Any(trivia => !string.Equals(trivia.ToString(), " ", StringComparison.Ordinal))
+            )
             && target
                 .DescendantNodesAndSelf()
                 .Any(node =>
@@ -267,6 +316,88 @@ internal static class SchemataEligibility
                     || HiddenCallHasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
                     || HiddenCallHasCallerParameter(node, model, "CallerLineNumberAttribute")
                 );
+    }
+
+    /// <summary>
+    /// Puts <paramref name="node" /> on one line without changing a value: trivia become single spaces, and
+    /// multi-line string literals become escaped ones. Line numbers are observable through
+    /// <c>[CallerLineNumber]</c>, so a copy must not add any line. What cannot be rewritten keeps its lines, see
+    /// <see cref="HasMultiLineToken" />.
+    /// </summary>
+    internal static T SingleLine<T>(T node)
+        where T : SyntaxNode
+    {
+        var literals = node.ReplaceNodes(
+            node.DescendantNodesAndSelf()
+                .Where(child =>
+                    child is LiteralExpressionSyntax or InterpolatedStringExpressionSyntax && HasMultiLineToken(child)
+                ),
+            (_, current) =>
+                current switch
+                {
+                    LiteralExpressionSyntax literal => SingleLine(literal),
+                    InterpolatedStringExpressionSyntax text => SingleLine(text),
+                    _ => current,
+                }
+        );
+
+        return literals.ReplaceTrivia(literals.DescendantTrivia(), (_, _) => SyntaxFactory.Space);
+    }
+
+    internal static bool HasMultiLineToken(SyntaxNode node) =>
+        node.DescendantTokens().Any(token => token.Text.Contains('\n', StringComparison.Ordinal));
+
+    // Not a u8 literal, which has no other form with the same type.
+    private static LiteralExpressionSyntax SingleLine(LiteralExpressionSyntax literal) =>
+        literal.IsKind(SyntaxKind.StringLiteralExpression)
+            ? SyntaxFactory
+                .LiteralExpression(SyntaxKind.StringLiteralExpression, SyntaxFactory.Literal(literal.Token.ValueText))
+                .WithTriviaFrom(literal)
+            : literal;
+
+    // Only raw strings: each of their text parts becomes one escaped part, so the same parts are appended.
+    private static ExpressionSyntax SingleLine(InterpolatedStringExpressionSyntax text)
+    {
+        if (!text.StringStartToken.IsKind(SyntaxKind.InterpolatedMultiLineRawStringStartToken))
+        {
+            return text;
+        }
+
+        var result = new StringBuilder("$\"");
+
+        foreach (var content in text.Contents)
+        {
+            if (content is InterpolatedStringTextSyntax part)
+            {
+                _ = result.Append(
+                    SymbolDisplay
+                        .FormatLiteral(part.TextToken.ValueText, quote: true)[1..^1]
+                        .Replace("{", "{{", StringComparison.Ordinal)
+                        .Replace("}", "}}", StringComparison.Ordinal)
+                );
+                continue;
+            }
+
+            var hole = (InterpolationSyntax)content;
+            var format = hole.FormatClause?.FormatStringToken.ValueText;
+
+            // A format with characters that need escaping is not worth the risk.
+            if (format is not null && format.AsSpan().ContainsAny(_unsafeInFormat))
+            {
+                return text;
+            }
+
+            _ = result
+                .Append('{')
+                .Append(hole.Expression)
+                .Append(hole.AlignmentClause)
+                .Append(format is null ? null : ":" + format)
+                .Append('}');
+        }
+
+        return SyntaxFactory
+            .ParseExpression(result.Append('"').ToString(), options: text.SyntaxTree.Options)
+            .WithTriviaFrom(text);
     }
 
     /// <summary>
@@ -393,8 +524,11 @@ internal static class SchemataEligibility
             return null;
         }
 
+        // The recording run evaluates a second copy of the original, which must not add a line either.
         var observes =
-            ValueObservation.IsObservable(model, expression) && ValueObservation.IsObservable(mutatedModel, mutated);
+            ValueObservation.IsObservable(model, expression)
+            && ValueObservation.IsObservable(mutatedModel, mutated)
+            && !HasMultiLineToken(SingleLine(expression));
 
         return new SchemataCandidate(mutant with { ObservesValue = observes }, target, replacement, typeName);
     }
@@ -411,15 +545,25 @@ internal static class SchemataEligibility
         var before = model.GetTypeInfo(original);
         var after = mutatedModel.GetTypeInfo(mutated);
 
-        if (!IsNameable(before.Type) || !IsNameable(before.ConvertedType) || HasConstantAncestor(mutated, mutatedModel))
+        // A collection expression has no type of its own; cast to the type it is converted to, it builds the same.
+        var isCollection =
+            before.Type is null
+            && original is CollectionExpressionSyntax
+            && mutated is CollectionExpressionSyntax
+            && IsNameable(before.ConvertedType)
+            && BindsTheSameCast(model, original, before.ConvertedType!);
+        var beforeType = isCollection ? before.ConvertedType : before.Type;
+        var afterType = isCollection ? after.ConvertedType : after.Type;
+
+        if (!IsNameable(beforeType) || !IsNameable(before.ConvertedType) || HasConstantAncestor(mutated, mutatedModel))
         {
             return null;
         }
 
-        var type = Name(before.Type);
+        var type = Name(beforeType);
         var converted = Name(before.ConvertedType);
 
-        if (!string.Equals(type, Name(after.Type), StringComparison.Ordinal))
+        if (!string.Equals(type, Name(afterType), StringComparison.Ordinal))
         {
             return null;
         }
@@ -434,6 +578,58 @@ internal static class SchemataEligibility
 
         return isConstant && !string.Equals(type, converted, StringComparison.Ordinal) ? null : type;
     }
+
+    /// <summary>
+    /// Whether every call around <paramref name="original" /> still is the same when it is cast to
+    /// <paramref name="type" />. A typed argument can choose another overload without any error.
+    /// </summary>
+    private static bool BindsTheSameCast(SemanticModel model, ExpressionSyntax original, ITypeSymbol type)
+    {
+        var marker = new SyntaxAnnotation(MutantAnnotation);
+        var cast = SyntaxFactory
+            .CastExpression(
+                SyntaxFactory.ParseTypeName(Name(type)!),
+                SyntaxFactory.ParenthesizedExpression(original.WithoutTrivia())
+            )
+            .WithTriviaFrom(original)
+            .WithAdditionalAnnotations(marker);
+        var root = original.SyntaxTree.GetRoot();
+        var tree = original.SyntaxTree.WithRootAndOptions(
+            root.ReplaceNode(original, cast),
+            original.SyntaxTree.Options
+        );
+        var castModel = model.Compilation.ReplaceSyntaxTree(original.SyntaxTree, tree).GetSemanticModel(tree);
+        var copy = tree.GetRoot().GetAnnotatedNodes(marker).First();
+
+        return !castModel.GetDiagnostics().Any(IsError)
+            && Calls(model, original).SequenceEqual(Calls(castModel, copy), StringComparer.Ordinal);
+    }
+
+    private static IEnumerable<string?> Calls(SemanticModel model, SyntaxNode node) =>
+        node.Ancestors()
+            .Where(ancestor =>
+                ancestor
+                    is InvocationExpressionSyntax
+                        or BaseObjectCreationExpressionSyntax
+                        or ConstructorInitializerSyntax
+                        or PrimaryConstructorBaseTypeSyntax
+                        or ElementAccessExpressionSyntax
+            )
+            .Select(call =>
+                model
+                    .GetSymbolInfo(call)
+                    .Symbol?.ToDisplayString(
+                        SymbolDisplayFormat
+                            .FullyQualifiedFormat.WithMemberOptions(
+                                SymbolDisplayMemberOptions.IncludeParameters
+                                    | SymbolDisplayMemberOptions.IncludeContainingType
+                            )
+                            .WithParameterOptions(
+                                SymbolDisplayParameterOptions.IncludeType
+                                    | SymbolDisplayParameterOptions.IncludeParamsRefOut
+                            )
+                    )
+            );
 
     private static bool IsNameable(ITypeSymbol? type) =>
         type

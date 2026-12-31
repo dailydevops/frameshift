@@ -438,9 +438,8 @@ internal static class MutantSchemataBuilder
     /// </summary>
     private static InvocationExpressionSyntax Observe(SchemataCandidate candidate, TypeSyntax type)
     {
-        var original = (ExpressionSyntax)candidate.Target;
         // The copy must not add any line, as in SchemataEligibility.
-        original = original.ReplaceTrivia(original.DescendantTrivia(), (_, _) => SyntaxFactory.Space);
+        var original = SchemataEligibility.SingleLine((ExpressionSyntax)candidate.Target);
 
         var differs = SyntaxFactory.BinaryExpression(
             SyntaxKind.LogicalAndExpression,

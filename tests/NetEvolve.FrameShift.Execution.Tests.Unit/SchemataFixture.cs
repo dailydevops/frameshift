@@ -6,7 +6,7 @@ namespace NetEvolve.FrameShift.Execution.Tests.Unit;
 /// </summary>
 internal static class SchemataFixture
 {
-    public const string Subject = """
+    public const string Subject = """""
         #nullable enable
         namespace Fixture;
 
@@ -123,8 +123,45 @@ internal static class SchemataFixture
                     1;
                 return x + Line();
             }
+            // Line numbers are observed up to here; a mutant removing lines below shifts none of them.
+            public static string RawCaller(int a) => a > 0 ? Line() + """
+                x
+                """ : "none";
+            public static string Raw(bool a) => a
+                ? """
+                    first "quoted" {brace} \n
+                      second
+                    """
+                : """
+                    third
+                    fourth
+                    """;
+            public static string RawHoles(int a) => a > 0
+                ? $$"""
+                    {literal} {{a + 1,4}}
+                      {{(a > 1 ? $"""
+                        inner {a}
+                        """ : "none")}} {{a:D3}}
+                    """
+                : $$"""
+                    {escaped} {{a}}
+                    end
+                    """;
+            public static string Verbatim(bool a) => a ? @"one ""two""
+        three" : "";
+            public static int Collections(int a) { IReadOnlyList<int> list = [a, a + 1]; int[] none = []; return Sum([a, 2]) * 100 + list.Count + none.Length; }
+            private static int Sum(IEnumerable<int> values) => values.Sum();
+            private static int Sum(object values) => -1;
+            public static int Chains(string? a, string? b) => (a?.Trim().Length ?? b?.Length ?? 7) + (a?.Length > 1 && b?[0] == 'x' ? 1 : 0);
+            public static int Scoped(int a)
+            {
+                var sum = 0;
+                new[] { a, -a }.ToList().ForEach(x => { if (x > 0 && int.TryParse(x.ToString(), out var parsed)) { sum += parsed; } });
+                return sum + (new object[] { a }.Any(o => o is int n && n > 1) ? 10 : 20);
+            }
+            public static int Tuples(bool a) { var t = a ? (1, "x") : (2, "y"); return t.Item1 + t.Item2.Length; }
         }
-        """;
+        """"";
 
     public const string Probe = """
         namespace Fixture;
@@ -165,7 +202,11 @@ internal static class SchemataFixture
                 Try(() => Subject.Refs()), Try(() => Subject.Lambdas(4)), Try(() => Subject.StaticValue()), Try(() => Subject.Span(1)),
                 Try(() => Subject.Coalescing(null)), Try(() => Subject.Coalescing(new Counter { Value = 5 })),
                 Try(() => Subject.Pattern(4)), Try(() => Subject.Out("3")), Try(() => Subject.Conditional(" a ")),
-                Try(() => Subject.Caller(1)), Try(() => Subject.Receiver(1)), Try(() => Subject.MultiLine(1)), Try(() => Subject.Enumerate()), Try(() => Subject.Await()), Try(() => Subject.Lines(1)));
+                Try(() => Subject.Caller(1)), Try(() => Subject.Receiver(1)), Try(() => Subject.MultiLine(1)), Try(() => Subject.Enumerate()), Try(() => Subject.Await()), Try(() => Subject.Lines(1)),
+                Try(() => Subject.Raw(true)), Try(() => Subject.Raw(false)), Try(() => Subject.RawHoles(2)), Try(() => Subject.RawHoles(-2)),
+                Try(() => Subject.Verbatim(true)), Try(() => Subject.Collections(3)), Try(() => Subject.Chains(null, "x")),
+                Try(() => Subject.Chains(" ab", "xy")), Try(() => Subject.Chains(null, null)), Try(() => Subject.Scoped(5)),
+                Try(() => Subject.Scoped(-1)), Try(() => Subject.Tuples(true)), Try(() => Subject.Tuples(false)), Try(() => Subject.RawCaller(1)));
         }
         """;
 }
