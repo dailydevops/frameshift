@@ -35,6 +35,8 @@ public partial class SwitchedExecutionTests
     [Arguments(AwaitForEach, OnlyAsShortAsItsSource)]
     [Arguments("((int[])[.. new Each(a - 4)])[0]", OnlyAsShortAsItsSource)]
     [Arguments("(from v in new Source(a - 4) select v).V", OnlyAsShortAsItsSource)]
+    [Arguments("{ foreach (var v in new Other(a - 4)) return v; return 0; }", OnlyAsShortAsItsSource)]
+    [Arguments("((int[])[.. new Other(a - 4)])[0]", OnlyAsShortAsItsSource)]
     [Arguments(
         "new System.Func<int>(() => { foreach (var v in new Each(a  -  4)) return v; return 0; })() + a",
         OnlyWithItsSpacing
@@ -146,6 +148,13 @@ public partial class SwitchedExecutionTests
             public Each(int v) => V = v;
         }
 
+        public struct Other
+        {
+            public int V;
+
+            public Other(int v) => V = v;
+        }
+
         public sealed class Source
         {
             public int V;
@@ -186,6 +195,17 @@ public partial class SwitchedExecutionTests
 
             public static int Echo(this int key, [CallerArgumentExpression(nameof(key))] string text = "") =>
                 {{keeps}} ? key : 999;
+
+            extension(Other other)
+            {
+                public System.Collections.Generic.IEnumerator<int> GetEnumerator(
+                    [CallerArgumentExpression(nameof(other))] string text = ""
+                )
+                {
+                    var key = other.V;
+                    return new System.Collections.Generic.List<int> { {{keeps}} ? key : 999 }.GetEnumerator();
+                }
+            }
 
             extension(int key)
             {
