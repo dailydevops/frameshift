@@ -12,7 +12,7 @@ using TUnit.Assertions.Extensions;
 using TUnit.Core;
 
 /// <summary>
-/// Proves the second, deeper orchestration of <see cref="MutationExecutionEngine" />: a real subprocess,
+/// Proves <see cref="MutationExecutionEngine" />: a real subprocess,
 /// launched through <c>dotnet exec</c> exactly like a CI runner would, against a build output directory
 /// whose production assembly was really swapped for a mutant on disk. Nothing here is simulated - the
 /// test host's exit code is read from a process this test genuinely spawned and genuinely waited for.
@@ -96,6 +96,76 @@ public class MutationExecutionEngineTestHostTests
             .ConfigureAwait(false);
 
         _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.Survived);
+    }
+
+    [Test]
+    public async Task Execute_MutationNotBelongingToTheTree_IsReportedAsBuildFailed()
+    {
+        var (compilation, tree, _) = CreateProduction();
+        var unrelatedNode = SyntaxFactory.ClassDeclaration("Unrelated");
+
+        var mutation = new Mutation(
+            MutationKind.ArithmeticOperator,
+            "test.unrelated-node",
+            "unrelated",
+            unrelatedNode,
+            unrelatedNode
+        );
+
+        var result = await MutationExecutionEngine
+            .ExecuteViaTestHostAsync(
+                compilation,
+                mutation,
+                tree,
+                Path.GetTempPath(),
+                ProductionAssemblyFileName,
+                TestHostAssemblyFileName,
+                Timeout
+            )
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.BuildFailed);
+    }
+
+    [Test]
+    public async Task Execute_BothMutations_AggregateIntoTheExpectedScore()
+    {
+        using var workspace = await PrepareWorkspaceAsync().ConfigureAwait(false);
+        var (compilation, tree, semanticModel) = CreateProduction();
+        var results = new List<MutantExecutionResult>();
+
+        foreach (
+            var mutation in new[]
+            {
+                FindMutation(tree, semanticModel, "Add", "+ => -"),
+                FindMutation(tree, semanticModel, "AlwaysZero", "0 => 1"),
+            }
+        )
+        {
+            results.Add(
+                await MutationExecutionEngine
+                    .ExecuteViaTestHostAsync(
+                        compilation,
+                        mutation,
+                        tree,
+                        workspace.Directory,
+                        ProductionAssemblyFileName,
+                        TestHostAssemblyFileName,
+                        Timeout
+                    )
+                    .ConfigureAwait(false)
+            );
+        }
+
+        var score = MutationScore.FromResults(results);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(score.Killed).IsEqualTo(1);
+            _ = await Assert.That(score.Survived).IsEqualTo(1);
+            _ = await Assert.That(score.BuildFailed).IsEqualTo(0);
+            _ = await Assert.That(score.Score).IsEqualTo(0.5);
+        }
     }
 
     /// <summary>

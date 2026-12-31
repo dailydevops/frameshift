@@ -482,8 +482,7 @@ deliberately does not make on a caller's behalf.
 
 ## Requirements
 
-- .NET 10.0 or higher - the tool itself targets `net10.0` and needs a collectible, unloadable
-  `AssemblyLoadContext` to isolate every mutant it runs.
+- .NET 10.0 or higher - the tool itself targets `net10.0`.
 - A test project that is a test host of its own (see [Unsupported test projects](#unsupported-test-projects)),
   already built with `dotnet build`, whose output directory contains the test
   assembly, the production assembly, and every dependency of both.

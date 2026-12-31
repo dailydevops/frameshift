@@ -45,9 +45,7 @@ public class MarkdownExecutionReportWriterTests
     public async Task Write_OnlySurvivedMutants_ContainsSurvivedHeadingOnly()
     {
         var mutation = CreateMutation("Calculator.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
-        var score = MutationScore.FromResults([
-            new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null),
-        ]);
+        var score = MutationScore.FromResults([new MutantExecutionResult(mutation, MutantVerdict.Survived)]);
         var report = ExecutionReport.FromScore(score);
 
         var markdown = MarkdownExecutionReportWriter.Write(report);
@@ -67,9 +65,9 @@ public class MarkdownExecutionReportWriterTests
         var buildFailed = CreateMutation("Broken.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
         var timedOut = CreateMutation("Slow.cs", "class Fixture { void M() { var x = 5 * 6; } }", "* => /");
         var score = MutationScore.FromResults([
-            new MutantExecutionResult(survived, MutantVerdict.Survived, failure: null),
-            new MutantExecutionResult(buildFailed, MutantVerdict.BuildFailed, failure: null),
-            new MutantExecutionResult(timedOut, MutantVerdict.Timeout, failure: null),
+            new MutantExecutionResult(survived, MutantVerdict.Survived),
+            new MutantExecutionResult(buildFailed, MutantVerdict.BuildFailed),
+            new MutantExecutionResult(timedOut, MutantVerdict.Timeout),
         ]);
         var report = ExecutionReport.FromScore(score);
 
@@ -99,8 +97,8 @@ public class MarkdownExecutionReportWriterTests
         var unreached = CreateMutation("Unused.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
         var executed = CreateMutation("Used.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
         var score = MutationScore.FromResults([
-            new MutantExecutionResult(unreached, MutantVerdict.Survived, failure: null) { Unreached = true },
-            new MutantExecutionResult(executed, MutantVerdict.Survived, failure: null),
+            new MutantExecutionResult(unreached, MutantVerdict.Survived) { Unreached = true },
+            new MutantExecutionResult(executed, MutantVerdict.Survived),
         ]);
 
         var markdown = MarkdownExecutionReportWriter.Write(ExecutionReport.FromScore(score));
@@ -116,9 +114,7 @@ public class MarkdownExecutionReportWriterTests
     public async Task Write_DisplayNameContainsPipeCharacter_EscapesPipeInsteadOfBreakingTheTable()
     {
         var mutation = CreateMutation("Fixture.cs", "class Fixture { void M() { var x = 1 + 2; } }", "a | b");
-        var score = MutationScore.FromResults([
-            new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null),
-        ]);
+        var score = MutationScore.FromResults([new MutantExecutionResult(mutation, MutantVerdict.Survived)]);
         var report = ExecutionReport.FromScore(score);
 
         var markdown = MarkdownExecutionReportWriter.Write(report);

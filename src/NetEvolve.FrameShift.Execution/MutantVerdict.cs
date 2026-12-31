@@ -7,14 +7,13 @@ namespace NetEvolve.FrameShift.Execution;
 internal enum MutantVerdict
 {
     /// <summary>
-    /// The mutant assembly ran and the test method failed: the mutation is a real gap the static
-    /// heuristics missed if the analyzer had reported this member as covered.
+    /// A test failed against the mutant assembly: the suite notices this mutation.
     /// </summary>
     Killed,
 
     /// <summary>
-    /// The mutant assembly ran and the test method passed, exactly as it does against the original
-    /// program: the test does not actually notice this mutation.
+    /// No test failed against the mutant assembly, as against the original program: the suite does not
+    /// notice this mutation.
     /// </summary>
     Survived,
 

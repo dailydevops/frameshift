@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using NetEvolve.FrameShift.Mutations;
 
 /// <summary>
-/// Proves the second, deeper orchestration of <see cref="MutationExecutionEngine" /> at the unit tier: a
+/// Proves <see cref="MutationExecutionEngine" /> at the unit tier: a
 /// real subprocess, launched through <c>dotnet exec</c>, against a build output directory whose
 /// production assembly was really swapped for a mutant on disk, including the path a hung host takes.
 /// </summary>
@@ -156,6 +156,35 @@ public class MutationExecutionEngineTestHostTests
     }
 
     [Test]
+    public async Task ExecuteViaTestHostAsync_MutationNotBelongingToTheTree_IsReportedAsBuildFailed()
+    {
+        var (compilation, tree, _) = CreateProduction();
+        var unrelatedNode = SyntaxFactory.ClassDeclaration("Unrelated");
+
+        var mutation = new Mutation(
+            MutationKind.ArithmeticOperator,
+            "test.unrelated-node",
+            "unrelated",
+            unrelatedNode,
+            unrelatedNode
+        );
+
+        var result = await MutationExecutionEngine
+            .ExecuteViaTestHostAsync(
+                compilation,
+                mutation,
+                tree,
+                Path.GetTempPath(),
+                ProductionAssemblyFileName,
+                TestHostAssemblyFileName,
+                DefaultTimeout
+            )
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.BuildFailed);
+    }
+
+    [Test]
     public async Task ExecuteViaTestHostAsync_BothMutations_AggregateIntoTheExpectedScore()
     {
         const string testHostSource = """
@@ -198,6 +227,7 @@ public class MutationExecutionEngineTestHostTests
             _ = await Assert.That(score.Killed).IsEqualTo(1);
             _ = await Assert.That(score.Survived).IsEqualTo(1);
             _ = await Assert.That(score.BuildFailed).IsEqualTo(0);
+            _ = await Assert.That(score.Score).IsEqualTo(0.5);
         }
     }
 
