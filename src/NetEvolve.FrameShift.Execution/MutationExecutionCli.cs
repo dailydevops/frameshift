@@ -35,7 +35,8 @@ internal static class MutationExecutionCli
     /// <param name="cancellationToken">A token observed between mutants.</param>
     /// <returns>
     /// The aggregated score of the run, or <see langword="null" /> when the test assembly cannot execute tests,
-    /// or the unmutated baseline did not compile, failed or timed out. No mutant is executed and no report is
+    /// or the unmutated baseline did not compile, failed, timed out or ran no test. No mutant is
+    /// executed and no report is
     /// written then.
     /// </returns>
     /// <exception cref="ArgumentNullException">
@@ -56,13 +57,14 @@ internal static class MutationExecutionCli
 
         if (
             await VerifyTestHostAsync(compilation, options, output, cancellationToken).ConfigureAwait(false)
-            is not { } baselineAssembly
+            is not
+            (var baselineAssembly, var discarded)
         )
         {
             return null;
         }
 
-        var baselineDuration = Stopwatch.GetElapsedTime(baselineStart);
+        var baselineDuration = Stopwatch.GetElapsedTime(baselineStart) - discarded;
         var mutations = CreateMutations(
             compilation,
             sourceTrees.Where(tree => options.MutatedFilePaths.Contains(tree.FilePath, StringComparer.Ordinal))
@@ -194,8 +196,11 @@ internal static class MutationExecutionCli
     /// Rejects a test assembly that cannot execute tests, which would pass every run, and verifies the
     /// baseline otherwise.
     /// </summary>
-    /// <returns>The assembly the baseline passed with, or <see langword="null" />.</returns>
-    private static async Task<byte[]?> VerifyTestHostAsync(
+    /// <returns>
+    /// The assembly the baseline passed with and the time <see cref="BaselineRun" /> discarded, or
+    /// <see langword="null" />.
+    /// </returns>
+    private static async Task<(byte[] Assembly, TimeSpan Discarded)?> VerifyTestHostAsync(
         Compilation compilation,
         ExecutionCliOptions options,
         TextWriter output,
@@ -226,8 +231,11 @@ internal static class MutationExecutionCli
     /// every mutant would be reported as killed. The recompiled assembly is used on purpose: the original
     /// one would not reveal that the rebuild from source differs from it.
     /// </summary>
-    /// <returns>The assembly the baseline passed with, or <see langword="null" />.</returns>
-    private static async Task<byte[]?> VerifyBaselineAsync(
+    /// <returns>
+    /// The assembly the baseline passed with and the time <see cref="BaselineRun" /> discarded, or
+    /// <see langword="null" />.
+    /// </returns>
+    private static async Task<(byte[] Assembly, TimeSpan Discarded)?> VerifyBaselineAsync(
         Compilation compilation,
         ExecutionCliOptions options,
         TextWriter output,
@@ -250,21 +258,28 @@ internal static class MutationExecutionCli
             return null;
         }
 
-        var runResult = await MutationExecutionEngine
-            .RunTestHostAsync(
-                emitResult.AssemblyBytes!,
-                options.TestOutputDirectory,
-                options.ProductionAssemblyFileName,
-                options.TestAssemblyFileName,
-                options.Timeout,
-                testArguments: options.TestArguments,
-                cancellationToken: cancellationToken
-            )
+        var (runResult, noTestRan, discarded) = await BaselineRun
+            .RunAsync(emitResult.AssemblyBytes!, options, cancellationToken)
             .ConfigureAwait(false);
+
+        if (noTestRan)
+        {
+            await output
+                .WriteLineAsync(
+                    "Test run failed: the test host ran no test without any mutation, so no mutant could be killed. "
+                        + "Check for skipped tests and for --test-arg values that filter every test out."
+                        + Environment.NewLine
+                        + runResult.StandardOutput
+                        + runResult.StandardError
+                )
+                .ConfigureAwait(false);
+
+            return null;
+        }
 
         if (runResult.ExitCode == 0)
         {
-            return emitResult.AssemblyBytes;
+            return (emitResult.AssemblyBytes!, discarded);
         }
 
         var reason = runResult.TimedOut
