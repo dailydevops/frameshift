@@ -180,7 +180,13 @@ internal static class EquivalenceClassifier
 
     // Elements and interpolations are arguments of Add and Append calls that have no argument syntax.
     private static bool IsArgument(SyntaxNode node) =>
-        node is ArgumentSyntax or AttributeArgumentSyntax or CollectionElementSyntax or InterpolationSyntax
+        node
+            is ArgumentSyntax
+                or AttributeArgumentSyntax
+                or CollectionElementSyntax
+                or InterpolationSyntax
+                // The clauses of a query are arguments and receivers of methods without any such syntax.
+                or QueryExpressionSyntax
         || node.Parent.IsKind(SyntaxKind.CollectionInitializerExpression);
 
     // Any receiver counts, not only that of an extension method: claiming too little is harmless.
@@ -189,6 +195,8 @@ internal static class EquivalenceClassifier
         {
             MemberAccessExpressionSyntax access => access.Expression == node,
             ConditionalAccessExpressionSyntax access => access.Expression == node,
+            // GetEnumerator is found by its name and receives what is iterated.
+            CommonForEachStatementSyntax loop => loop.Expression == node,
             _ => false,
         };
 

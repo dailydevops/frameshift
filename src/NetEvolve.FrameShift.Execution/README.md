@@ -199,7 +199,8 @@ Most mutants are compiled together into one assembly, in which the environment v
 mutant into the copy of the assembly that host runs against, so that a child process with a cleared or replaced
 environment runs the same mutant. Mutants that cannot be switched without changing their behavior, for example in
 constants, expression trees or where `[CallerArgumentExpression]` observes the source text of an argument or
-extension receiver, are built on their own,
+extension receiver, including what `foreach`, a spread or a query hands to the method it finds by name,
+are built on their own,
 each with a fresh copy of the test output. The output tells how
 many mutants took which path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
 
@@ -337,7 +338,7 @@ progress line names the reason:
 ```
 
 This covers mutants that are syntactically identical to the original, that fold to the same constant outside
-of an argument or attribute argument list, a receiver, a collection initializer or expression and an interpolation hole, or that sit in an already
+of an argument or attribute argument list, a receiver, a `foreach` source, a query, a collection initializer or expression and an interpolation hole, or that sit in an already
 unreachable statement. These are the mutants the analyzer reports as
 [FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md). Those it excludes by
 policy ([FSH0008](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0008.md)) can still be

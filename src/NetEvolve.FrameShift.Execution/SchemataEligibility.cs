@@ -215,7 +215,7 @@ internal static class SchemataEligibility
     /// switch inside it changes. The copy of a mutant also replaces its trivia with single spaces, which changes
     /// that text and, across lines, the line <c>[CallerLineNumber]</c> reports. Indexers, the <c>Add</c> methods
     /// of collection initializers and collection expressions and the <c>Append</c> methods of interpolated string
-    /// handlers take such parameters too.
+    /// handlers take such parameters too, as do <c>GetEnumerator</c> and query methods found by their name alone.
     /// </summary>
     private static bool ObservesSourceText(SyntaxNode target, SemanticModel model)
     {
@@ -304,6 +304,17 @@ internal static class SchemataEligibility
                 .Any(append => HasCallerParameter(append.TargetMethod, attributeName)),
             ExpressionSyntax element when element.Parent.IsKind(SyntaxKind.CollectionInitializerExpression) =>
                 HasCallerParameter(model.GetCollectionInitializerSymbolInfo(element).Symbol, attributeName),
+            // foreach and spread find GetEnumerator by name and hand it the text of what they iterate.
+            ExpressionSyntax source
+                when source.Parent is CommonForEachStatementSyntax loop && loop.Expression == source =>
+                HasCallerParameter(model.GetForEachStatementInfo(loop).GetEnumeratorMethod, attributeName),
+            ExpressionSyntax source when source.Parent is SpreadElementSyntax => model.GetTypeInfo(source).Type
+                is { } spread
+                && model
+                    .LookupSymbols(source.SpanStart, spread, "GetEnumerator", includeReducedExtensionMethods: true)
+                    .Any(method => HasCallerParameter(method, attributeName)),
+            // ponytail: every query counts, its methods hang off single clauses; check those if builds add up.
+            QueryExpressionSyntax => true,
             _ => false,
         };
 

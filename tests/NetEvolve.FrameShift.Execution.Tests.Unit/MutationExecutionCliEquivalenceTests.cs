@@ -96,6 +96,32 @@ public class MutationExecutionCliEquivalenceTests
             public static string Echo(this int value, [CallerArgumentExpression(nameof(value))] string text = "") =>
                 text;
 
+            public static System.Collections.Generic.IEnumerator<string> GetEnumerator(
+                this int value,
+                [CallerArgumentExpression(nameof(value))] string text = ""
+            ) => new System.Collections.Generic.List<string> { text }.GetEnumerator();
+
+            public static async System.Collections.Generic.IAsyncEnumerator<string> GetAsyncEnumerator(
+                this int value,
+                [CallerArgumentExpression(nameof(value))] string text = ""
+            )
+            {
+                await System.Threading.Tasks.Task.Yield();
+                yield return text;
+            }
+
+            public static string Select(
+                this int value,
+                System.Func<int, int> selector,
+                [CallerArgumentExpression(nameof(value))] string text = ""
+            ) => text;
+
+            public static string Select(
+                this long value,
+                System.Func<long, int> selector,
+                [CallerArgumentExpression(nameof(selector))] string text = ""
+            ) => text;
+
             extension(int number)
             {
                 public string Shout([CallerArgumentExpression(nameof(number))] string text = "") => text;
@@ -117,6 +143,34 @@ public class MutationExecutionCliEquivalenceTests
             public static string ConditionalReceiver() => ((int?)(0 + 0))?.Echo()!;
 
             public static string ExtensionBlockReceiver() => (0 + 0).Shout();
+
+            public static string ForEach()
+            {
+                foreach (var text in 0 + 0)
+                {
+                    return text;
+                }
+
+                return "";
+            }
+
+            public static string AwaitForEach() => AwaitForEachAsync().Result;
+
+            private static async System.Threading.Tasks.Task<string> AwaitForEachAsync()
+            {
+                await foreach (var text in 0 + 0)
+                {
+                    return text;
+                }
+
+                return "";
+            }
+
+            public static string Spread() => ((string[])[.. 0 + 0])[0];
+
+            public static string QueryReceiver() => from value in 0 + 0 select value;
+
+            public static string QueryArgument() => from value in 1L select 0 + 0;
         }
         """;
 
@@ -128,7 +182,12 @@ public class MutationExecutionCliEquivalenceTests
             && Fixture.Captured.Interpolation() == "0 + 0"
             && Fixture.Captured.Receiver() == "0 + 0"
             && Fixture.Captured.ConditionalReceiver() == "(int?)(0 + 0)"
-            && Fixture.Captured.ExtensionBlockReceiver() == "0 + 0";
+            && Fixture.Captured.ExtensionBlockReceiver() == "0 + 0"
+            && Fixture.Captured.ForEach() == "0 + 0"
+            && Fixture.Captured.AwaitForEach() == "0 + 0"
+            && Fixture.Captured.Spread() == "0 + 0"
+            && Fixture.Captured.QueryReceiver() == "from value in 0 + 0"
+            && Fixture.Captured.QueryArgument() == "0 + 0";
 
         return passed ? 0 : 1;
         """;

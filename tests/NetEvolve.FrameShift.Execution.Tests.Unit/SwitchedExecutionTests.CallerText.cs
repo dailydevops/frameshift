@@ -1,5 +1,8 @@
 namespace NetEvolve.FrameShift.Execution.Tests.Unit;
 
+using System;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using NetEvolve.FrameShift.Execution;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
@@ -20,7 +23,24 @@ public partial class SwitchedExecutionTests
     // True for the original and for the own build of every mutant, false for the much longer switch around them.
     private const string OnlyAsShortAsItsSource = "key > 0 || text.Length < 20";
 
+    // Calls found by their name alone, which capture the text of their receiver.
+    private const string ForEach = "{ var s = 0; foreach (var v in new Each(a - 4)) s += v; return s; }";
+
+    private const string AwaitForEach =
+        "{ async System.Threading.Tasks.Task<int> Read() { var s = 0; "
+        + "await foreach (var v in new Each(a - 4)) s += v; return s; } return Read().Result; }";
+
     [Test]
+    [Arguments(ForEach, OnlyAsShortAsItsSource)]
+    [Arguments(AwaitForEach, OnlyAsShortAsItsSource)]
+    [Arguments("((int[])[.. new Each(a - 4)])[0]", OnlyAsShortAsItsSource)]
+    [Arguments("(from v in new Source(a - 4) select v).V", OnlyAsShortAsItsSource)]
+    [Arguments(
+        "new System.Func<int>(() => { foreach (var v in new Each(a  -  4)) return v; return 0; })() + a",
+        OnlyWithItsSpacing
+    )]
+    [Arguments("((int[])[.. new Each(a  -  4)])[0] + a", OnlyWithItsSpacing)]
+    [Arguments("(from v in new Source(a  -  4) select v).V + a", OnlyWithItsSpacing)]
     [Arguments("new Table()[a - 4]", OnlyOffTheOriginalPath)]
     [Arguments("((Table?)new Table())?[a - 4] ?? 0", OnlyOffTheOriginalPath)]
     [Arguments("new Table { [a - 4] = 0 }.Sum", OnlyOffTheOriginalPath)]
@@ -41,6 +61,8 @@ public partial class SwitchedExecutionTests
     [Arguments("(a - 4).Shout()", OnlyAsShortAsItsSource)]
     public async Task ExecuteAsync_CallCapturingSourceText_HasTheVerdictOfItsOwnBuild(string expression, string keeps)
     {
+        ArgumentNullException.ThrowIfNull(expression);
+
         var directory = Directory.CreateTempSubdirectory("frameshift-switched-text-");
 
         try
@@ -117,8 +139,51 @@ public partial class SwitchedExecutionTests
             public static int Read(Handler handler) => handler.Sum;
         }
 
+        public struct Each
+        {
+            public int V;
+
+            public Each(int v) => V = v;
+        }
+
+        public sealed class Source
+        {
+            public int V;
+
+            public Source(int v) => V = v;
+        }
+
         public static class Extensions
         {
+            public static System.Collections.Generic.IEnumerator<int> GetEnumerator(
+                this Each each,
+                [CallerArgumentExpression(nameof(each))] string text = ""
+            )
+            {
+                var key = each.V;
+                return new System.Collections.Generic.List<int> { {{keeps}} ? key : 999 }.GetEnumerator();
+            }
+
+            public static async System.Collections.Generic.IAsyncEnumerator<int> GetAsyncEnumerator(
+                this Each each,
+                [CallerArgumentExpression(nameof(each))] string text = ""
+            )
+            {
+                var key = each.V;
+                await System.Threading.Tasks.Task.Yield();
+                yield return {{keeps}} ? key : 999;
+            }
+
+            public static Source Select(
+                this Source source,
+                System.Func<int, int> selector,
+                [CallerArgumentExpression(nameof(source))] string text = ""
+            )
+            {
+                var key = source.V;
+                return new Source(selector({{keeps}} ? key : 999));
+            }
+
             public static int Echo(this int key, [CallerArgumentExpression(nameof(key))] string text = "") =>
                 {{keeps}} ? key : 999;
 
@@ -131,7 +196,45 @@ public partial class SwitchedExecutionTests
 
         public static class Subject
         {
-            public static int Call(int a) => {{expression}};
+            public static int Call(int a) {{(expression[0] == '{' ? expression : $"=> {expression};")}}
         }
         """;
+
+    // No test of a verdict for these: with a parameter to capture into, the compiler no longer finds the method.
+    [Test]
+    [Arguments("static void Deconstruct(this Box box, out int x, out int y", "var (x, y) = new Box();", "CS8129")]
+    [Arguments("static void Deconstruct(this Box box, out int x, out int y", "_ = new Box() is (1, 2);", "CS8129")]
+    [Arguments("static TaskAwaiter GetAwaiter(this Box box", "await new Box();", "CS1986")]
+    [Arguments("static ref int GetPinnableReference(this Box box", "fixed (int* p = new Box()) { }", "CS8385")]
+    [Arguments(
+        "static System.Threading.Tasks.ValueTask DisposeAsync(this Box box",
+        "await using var box = new Box();",
+        "CS8410"
+    )]
+    public async Task PatternBasedCall_WithACapturingParameter_DoesNotBind(string method, string use, string error)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+
+            public sealed class Box;
+
+            public static class Extensions
+            {
+                public {{method}}, [CallerArgumentExpression("box")] string text = "") => throw null!;
+            }
+
+            public static class Subject
+            {
+                public static async unsafe System.Threading.Tasks.Task Use() { {{use}} }
+            }
+            """;
+        var compilation = CSharpCompilation.Create(
+            "Fixture",
+            [CSharpSyntaxTree.ParseText(source)],
+            RuntimeReferences.Default,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true)
+        );
+
+        _ = await Assert.That(compilation.GetDiagnostics().Select(diagnostic => diagnostic.Id)).Contains(error);
+    }
 }

@@ -50,6 +50,11 @@ public class DuplicateMutantsTests
 
         public static class Receivers
         {
+            public static IEnumerator<string> GetEnumerator(
+                this int value,
+                [CallerArgumentExpression(nameof(value))] string text = ""
+            ) => new List<string> { text }.GetEnumerator();
+
             public static string Echo(this int value, [CallerArgumentExpression(nameof(value))] string text = "") =>
                 text;
         }
@@ -80,6 +85,17 @@ public class DuplicateMutantsTests
             public string ConditionalReceiver(bool c) => ((int?)(c ? 1 : 2))?.Echo()!;
             public Texts Initializer(bool c) => new Texts { { c ? 1 : 2 } };
             public Base Creation(bool c) => new Base(c ? 1 : 2);
+            public string ForEach(bool c)
+            {
+                foreach (var value in c ? 1 : 2)
+                {
+                    return value;
+                }
+
+                return "";
+            }
+
+            public string[] Spread(bool c) => [.. c ? 1 : 2];
             public int Lines(bool c) => c
                 ? Line()
                 : 2;
@@ -102,6 +118,8 @@ public class DuplicateMutantsTests
     [Arguments("Index", "")]
     [Arguments("Initializer", "")]
     [Arguments("Receiver", "")]
+    [Arguments("ForEach", "")]
+    [Arguments("Spread", "")]
     [Arguments("ConditionalReceiver", "")]
     [Arguments("Creation", "")]
     [Arguments("Derived", "")]
