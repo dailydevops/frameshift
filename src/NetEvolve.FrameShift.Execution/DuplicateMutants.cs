@@ -109,10 +109,13 @@ internal static class DuplicateMutants
         CancellationToken cancellationToken
     )
     {
-        // A collection expression calls Add without an operation that shows its parameters.
-        // Nor is the call behind a ?. a parent operation of its receiver.
+        // A collection expression calls Add without an operation that shows its parameters, and a foreach calls
+        // GetEnumerator the same way. Nor is the call behind a ?. a parent operation of its receiver.
         if (
             conditional.Ancestors().Any(ancestor => ancestor is CollectionElementSyntax)
+            || conditional
+                .AncestorsAndSelf()
+                .Any(node => node.Parent is CommonForEachStatementSyntax loop && loop.Expression == node)
             || SchemataEligibility.IsCapturedConditionalReceiver(conditional, model)
         )
         {
