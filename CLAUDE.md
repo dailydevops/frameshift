@@ -49,6 +49,7 @@ under `docs/rules/`):
 - `FSH0005` — MSBuild warning: project opted in but has no manifest set up
 - `FSH0006` — mutation point reached only by tests contributing a single input combination
 - `FSH0007` — mutation point reachable but no discovered test asserts on its behavior
+- `FSH0008` — mutant excluded by policy, although a test may be able to kill it
 
 A project without a manifest stays silent (it hasn't opted in) except for `FSH0005`.
 
@@ -67,8 +68,7 @@ from the compilation is a documented limitation, not a workaround.
   its own `analyzers/dotnet/roslynX.Y/cs/` folder — see `Directory.Packages.props` for the version
   matrix and floor rationale.
 - `src/NetEvolve.FrameShift.Execution` (`net10.0`, ships as a .NET tool) — the `frameshift` CLI:
-  `MutationExecutionEngine`, `MutantAssemblyBuilder`, `IsolatedAssemblyRunner`/`ProcessTestHostRunner`
-  (collectible `AssemblyLoadContext`), and report writers under `Reports/` (console/HTML/Markdown/
+  `MutationExecutionEngine`, `MutantAssemblyBuilder`, `ProcessTestHostRunner`, and report writers under `Reports/` (console/HTML/Markdown/
   GitHub Actions job summary).
 - `tests/NetEvolve.Frameshift.Tests.Unit` and `tests/NetEvolve.FrameShift.Tests.Integration` — TUnit
   tests for the analyzer package (unit: operators, equivalence, reachability, manifest format, options;
