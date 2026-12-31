@@ -10,111 +10,18 @@ using NetEvolve.FrameShift.Mutations;
 /// classify the mutant as killed, survived, or never a real program at all.
 /// </summary>
 /// <remarks>
-/// Two orchestrations exist, at two different depths.
-/// <list type="bullet">
-/// <item>
-/// <description>
-/// <see cref="Execute" />/<see cref="Run" /> invoke exactly one named test method in-process, through
-/// <see cref="IsolatedAssemblyRunner" />. This is the narrowest possible slice that is still genuinely
-/// execution-based, and it is what proved the core mechanism - compile a real mutant, load it in
-/// isolation, run real code against it - actually works.
-/// </description>
-/// </item>
-/// <item>
-/// <description>
-/// <see cref="ExecuteViaTestHostAsync" /> instead runs a real,
-/// already-built test project's own test host as a subprocess, against a copy of its build output with
-/// only the production assembly swapped for the mutant. This is test-framework agnostic - it reads
-/// nothing but the process exit code - and is the shape a real build-time or CI gate would actually use,
-/// because it exercises the whole test suite exactly the way the project's own test runner already does,
-/// instead of one method picked out by hand.
-/// </description>
-/// </item>
-/// </list>
-/// Neither orchestration discovers which tests to run on its own, and neither is wired into a CLI or an
-/// MSBuild target yet; both remain the caller's responsibility for now.
+/// A mutant runs on the test host of a real, already-built test project, as a subprocess, against a copy
+/// of its build output with only the production assembly swapped. This is test-framework agnostic: the
+/// verdict comes from the process exit code alone.
+/// <para>
+/// Nothing here checks the unmutated baseline; the caller has to, or a failing suite counts every mutant
+/// as killed. The <c>frameshift</c> CLI does so through <see cref="BaselineRun" /> before it executes any
+/// mutant. <see cref="SwitchedExecution" /> then calls <see cref="ExecuteViaTestHostAsync" /> for the
+/// mutants it cannot switch on inside one shared assembly.
+/// </para>
 /// </remarks>
 internal static class MutationExecutionEngine
 {
-    /// <summary>
-    /// Builds and executes a single mutant.
-    /// </summary>
-    /// <param name="compilation">The unmutated compilation the mutation is applied to.</param>
-    /// <param name="mutation">The candidate mutation to execute.</param>
-    /// <param name="originalTree">The unmutated syntax tree containing <see cref="Mutation.Original" />.</param>
-    /// <param name="testTypeFullName">The full name of the type declaring the test method to run.</param>
-    /// <param name="testMethodName">The name of the parameterless test method to run.</param>
-    /// <param name="cancellationToken">A token observed while building the mutant.</param>
-    /// <returns>The execution-based result of the mutant.</returns>
-    public static MutantExecutionResult Execute(
-        Compilation compilation,
-        Mutation mutation,
-        SyntaxTree originalTree,
-        string testTypeFullName,
-        string testMethodName,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var emitResult = MutantAssemblyBuilder.TryEmit(compilation, mutation, originalTree, cancellationToken);
-
-        if (!emitResult.Success)
-        {
-            return new MutantExecutionResult(
-                mutation,
-                MutantVerdict.BuildFailed,
-                failure: null,
-                DescribeDiagnostics(emitResult.Diagnostics)
-            );
-        }
-
-        var executionResult = IsolatedAssemblyRunner.InvokeParameterlessTest(
-            emitResult.AssemblyBytes!,
-            testTypeFullName,
-            testMethodName
-        );
-
-        return executionResult.Outcome == TestOutcome.Failed
-            ? new MutantExecutionResult(mutation, MutantVerdict.Killed, executionResult.Failure)
-            : new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null);
-    }
-
-    /// <summary>
-    /// Builds and executes a batch of mutants against the same test method, aggregating the results into
-    /// a <see cref="MutationScore" />.
-    /// </summary>
-    /// <param name="compilation">The unmutated compilation every mutation is applied to.</param>
-    /// <param name="mutations">The candidate mutations to execute.</param>
-    /// <param name="originalTree">The unmutated syntax tree containing every mutation's original node.</param>
-    /// <param name="testTypeFullName">The full name of the type declaring the test method to run.</param>
-    /// <param name="testMethodName">The name of the parameterless test method to run.</param>
-    /// <param name="cancellationToken">A token observed between mutants.</param>
-    /// <returns>The aggregated score.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="mutations" /> is <see langword="null" />.</exception>
-    public static MutationScore Run(
-        Compilation compilation,
-        IEnumerable<Mutation> mutations,
-        SyntaxTree originalTree,
-        string testTypeFullName,
-        string testMethodName,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ArgumentNullException.ThrowIfNull(mutations);
-
-        var results = new List<MutantExecutionResult>();
-
-        foreach (var mutation in mutations)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            results.Add(
-                Execute(compilation, mutation, originalTree, testTypeFullName, testMethodName, cancellationToken)
-            );
-        }
-
-        return MutationScore.FromResults(results);
-    }
-
     /// <summary>
     /// Builds a single mutant and runs a real, already-built test project's test host against a copy of
     /// its build output with the production assembly swapped for the mutant.
@@ -168,14 +75,13 @@ internal static class MutationExecutionEngine
             return new MutantExecutionResult(
                 mutation,
                 MutantVerdict.BuildFailed,
-                failure: null,
                 DescribeDiagnostics(emitResult.Diagnostics)
             );
         }
 
         if (equivalenceReason is not null)
         {
-            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived)
             {
                 EquivalenceReason = equivalenceReason,
             };
@@ -269,13 +175,13 @@ internal static class MutationExecutionEngine
     {
         if (runResult.TimedOut)
         {
-            return new MutantExecutionResult(mutation, MutantVerdict.Timeout, failure: null);
+            return new MutantExecutionResult(mutation, MutantVerdict.Timeout);
         }
 
         var diagnostics = runResult.StandardOutput + runResult.StandardError;
 
         return runResult.ExitCode == 0
-            ? new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
-            : new MutantExecutionResult(mutation, MutantVerdict.Killed, failure: null, diagnostics);
+            ? new MutantExecutionResult(mutation, MutantVerdict.Survived)
+            : new MutantExecutionResult(mutation, MutantVerdict.Killed, diagnostics);
     }
 }

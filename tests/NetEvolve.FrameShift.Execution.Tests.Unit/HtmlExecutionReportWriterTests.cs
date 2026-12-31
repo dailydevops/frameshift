@@ -118,7 +118,7 @@ public class HtmlExecutionReportWriterTests
         var unreached = CreateResult(source, "Unused.cs", MutantVerdict.Survived, "unreached-1");
         var score = MutationScore.FromResults([
             executed,
-            new MutantExecutionResult(unreached.Mutation, MutantVerdict.Survived, failure: null) { Unreached = true },
+            new MutantExecutionResult(unreached.Mutation, MutantVerdict.Survived) { Unreached = true },
         ]);
 
         var html = HtmlExecutionReportWriter.Write(ExecutionReport.FromScore(score));
@@ -147,6 +147,6 @@ public class HtmlExecutionReportWriterTests
             binary
         );
 
-        return new MutantExecutionResult(mutation, verdict, failure: null);
+        return new MutantExecutionResult(mutation, verdict);
     }
 }

@@ -12,25 +12,14 @@ internal sealed class MutantExecutionResult
     /// </summary>
     /// <param name="mutation">The mutation that was executed.</param>
     /// <param name="verdict">The verdict the execution reached.</param>
-    /// <param name="failure">
-    /// The exception the test method threw, when <paramref name="verdict" /> is
-    /// <see cref="MutantVerdict.Killed" /> and the mutant was run in-process; otherwise
-    /// <see langword="null" />.
-    /// </param>
     /// <param name="diagnostics">
     /// The captured standard output and standard error of the test host, when the mutant was run as a
     /// subprocess; otherwise <see langword="null" />.
     /// </param>
-    public MutantExecutionResult(
-        Mutation mutation,
-        MutantVerdict verdict,
-        Exception? failure,
-        string? diagnostics = null
-    )
+    public MutantExecutionResult(Mutation mutation, MutantVerdict verdict, string? diagnostics = null)
     {
         Mutation = mutation ?? throw new ArgumentNullException(nameof(mutation));
         Verdict = verdict;
-        Failure = failure;
         Diagnostics = diagnostics;
     }
 
@@ -43,12 +32,6 @@ internal sealed class MutantExecutionResult
     /// Gets the verdict the execution reached.
     /// </summary>
     public MutantVerdict Verdict { get; }
-
-    /// <summary>
-    /// Gets the exception the test method threw when the mutant was killed running in-process, or
-    /// <see langword="null" /> otherwise.
-    /// </summary>
-    public Exception? Failure { get; }
 
     /// <summary>
     /// Gets the captured standard output and standard error of the test host, when the mutant was run as
@@ -90,7 +73,7 @@ internal sealed class MutantExecutionResult
     /// Returns this result for <paramref name="duplicate" />, a mutation that is the same program.
     /// </summary>
     public MutantExecutionResult CopyTo(Mutation duplicate) =>
-        new MutantExecutionResult(duplicate, Verdict, Failure, Diagnostics)
+        new MutantExecutionResult(duplicate, Verdict, Diagnostics)
         {
             EquivalenceReason = EquivalenceReason,
             Unreached = Unreached,

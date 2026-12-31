@@ -273,7 +273,7 @@ internal sealed class SwitchedExecution : IDisposable
     {
         if (_compiled.Contains(mutation))
         {
-            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived)
             {
                 EquivalenceReason = _equivalent[mutation],
             };
@@ -281,11 +281,11 @@ internal sealed class SwitchedExecution : IDisposable
 
         if (_unreached.Contains(mutation))
         {
-            return new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unreached = true };
+            return new MutantExecutionResult(mutation, MutantVerdict.Survived) { Unreached = true };
         }
 
         return _unchanged.Contains(mutation)
-            ? new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null) { Unchanged = true }
+            ? new MutantExecutionResult(mutation, MutantVerdict.Survived) { Unchanged = true }
             : null;
     }
 

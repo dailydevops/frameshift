@@ -47,8 +47,8 @@ public class ConsoleExecutionReportWriterTests
         var mutationOne = CreateMutation("Calculator.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
         var mutationTwo = CreateMutation("Other.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
         var score = MutationScore.FromResults([
-            new MutantExecutionResult(mutationOne, MutantVerdict.Survived, failure: null),
-            new MutantExecutionResult(mutationTwo, MutantVerdict.Survived, failure: null),
+            new MutantExecutionResult(mutationOne, MutantVerdict.Survived),
+            new MutantExecutionResult(mutationTwo, MutantVerdict.Survived),
         ]);
         var report = ExecutionReport.FromScore(score);
 
@@ -73,8 +73,8 @@ public class ConsoleExecutionReportWriterTests
         var unreached = CreateMutation("Unused.cs", "class Fixture { void M() { var x = 1 + 2; } }", "+ => -");
         var executed = CreateMutation("Used.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
         var score = MutationScore.FromResults([
-            new MutantExecutionResult(unreached, MutantVerdict.Survived, failure: null) { Unreached = true },
-            new MutantExecutionResult(executed, MutantVerdict.Survived, failure: null),
+            new MutantExecutionResult(unreached, MutantVerdict.Survived) { Unreached = true },
+            new MutantExecutionResult(executed, MutantVerdict.Survived),
         ]);
 
         using var output = new StringWriter();
@@ -96,9 +96,9 @@ public class ConsoleExecutionReportWriterTests
         var buildFailed = CreateMutation("Broken.cs", "class Fixture { void M() { var x = 3 - 4; } }", "- => +");
         var timedOut = CreateMutation("Slow.cs", "class Fixture { void M() { var x = 5 * 6; } }", "* => /");
         var score = MutationScore.FromResults([
-            new MutantExecutionResult(survived, MutantVerdict.Survived, failure: null),
-            new MutantExecutionResult(buildFailed, MutantVerdict.BuildFailed, failure: null),
-            new MutantExecutionResult(timedOut, MutantVerdict.Timeout, failure: null),
+            new MutantExecutionResult(survived, MutantVerdict.Survived),
+            new MutantExecutionResult(buildFailed, MutantVerdict.BuildFailed),
+            new MutantExecutionResult(timedOut, MutantVerdict.Timeout),
         ]);
         var report = ExecutionReport.FromScore(score);
 

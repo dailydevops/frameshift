@@ -42,7 +42,7 @@ internal static class SelectedTestRun
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // The whole suite might fail before it hangs.
-            return selected.Complete ? new MutantExecutionResult(mutation, MutantVerdict.Timeout, failure: null) : null;
+            return selected.Complete ? new MutantExecutionResult(mutation, MutantVerdict.Timeout) : null;
         }
         catch (IOException)
         {
@@ -71,12 +71,12 @@ internal static class SelectedTestRun
 
             if (conclusive.Any(result => result.Failed))
             {
-                return new MutantExecutionResult(mutation, MutantVerdict.Killed, failure: null);
+                return new MutantExecutionResult(mutation, MutantVerdict.Killed);
             }
         }
 
         return selected.Complete && await session.ExitAsync(cancellationToken).ConfigureAwait(false)
-            ? new MutantExecutionResult(mutation, MutantVerdict.Survived, failure: null)
+            ? new MutantExecutionResult(mutation, MutantVerdict.Survived)
             : null;
     }
 }
