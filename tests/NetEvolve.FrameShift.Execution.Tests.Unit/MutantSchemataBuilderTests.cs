@@ -129,6 +129,7 @@ public class MutantSchemataBuilderTests
     [Arguments("public static int Query(", false)]
     [Arguments("public static int Marked(", false)]
     [Arguments("public static int Disposed(", false)]
+    [Arguments("public static string RawCaller(", false)]
     public async Task Build_MutantsOfLine_AreIncludedOrExcluded(string marker, bool included)
     {
         var fixture = _fixture.Value;
@@ -144,6 +145,59 @@ public class MutantSchemataBuilderTests
         var outside = fixture.Result.Excluded.Count(OnLine);
 
         _ = await Assert.That(included ? inSchemata : outside).IsGreaterThan(0);
+    }
+
+    // These mutants used to be built on their own. Build_EveryIncludedMutant_BehavesLikeItsPerMutantBuild and
+    // Activate_EveryIncludedMutant compare their behavior with their own build.
+    [Test]
+    [Arguments("public static string Raw(", "c ? a : b => c ? b : a", "")]
+    [Arguments("public static string RawHoles(", "c ? a : b => c ? b : a", "{{a + 1,4}}")]
+    [Arguments("public static string Branches(", "c ? a : b => c ? b : a", "two")]
+    [Arguments("public static int Collections(", "[ ... ] => []", "a + 1")]
+    [Arguments("public static int Chains(", "a ?? b => b", "?.Trim()")]
+    [Arguments("new[] { a, -a }.ToList()", "", "out var")]
+    [Arguments("return sum + (new object[]", "+ => -", "is int n")]
+    [Arguments("public static int Tuples(", "c ? a : b => c ? b : a", "(1, \"x\")")]
+    public async Task Build_FormerlySeparateMutant_IsSwitched(string marker, string name, string original)
+    {
+        var line = LineOf(SchemataFixture.Subject, marker);
+        var switched = _fixture.Value.Result.Included.Where(mutant =>
+            mutant.Mutation.Location.GetLineSpan().StartLinePosition.Line == line
+            && mutant.Mutation.DisplayName.Contains(name, StringComparison.Ordinal)
+            && mutant.Mutation.Original.ToString().Contains(original, StringComparison.Ordinal)
+        );
+
+        _ = await Assert.That(switched).IsNotEmpty();
+    }
+
+    [Test]
+    // The typed argument would pick the generic overload.
+    [Arguments(
+        "static int Pick(IEnumerable<int> v, long n) => 1; static int Pick<T>(T v, int n) => 2; static int M(int a) => Pick([a], 1);",
+        "[ ... ] => []"
+    )]
+    [Arguments("static int M(bool a) => (a ? \"\"\"\n    x\n    \"\"\"u8 : default).Length;", "c ? a : b => c ? b : a")]
+    [Arguments("static string M(bool a, int b) => a ? $@\"one\n{b}\" : \"\";", "c ? a : b => c ? b : a")]
+    [Arguments("static int M(string s) { if (int.TryParse(s, out var n) && n > 0) return n; return 0; }", "&& => ||")]
+    [Arguments(
+        "struct S { public int V; public int Next() => ++V; } static S _a, _b; static int M(bool c) => (c ? ref _a : ref _b).Next();",
+        "c ? a : b => c ? b : a"
+    )]
+    // Folded to _a, the mutant would change that field.
+    [Arguments(
+        "struct S { public int V; public int Next() => ++V; } static S _a, _b; static int M(bool c) => (c ? _a : _b).Next();",
+        "c ? a : b => true ? a : b"
+    )]
+    public async Task Build_MutantThatCannotBeProvenEqual_StaysSeparate(string members, string name)
+    {
+        var fixture = Build(
+            $"namespace Fixture; using System; using System.Collections.Generic; public static class Subject {{ {members} }}"
+        );
+
+        _ = await Assert.That(fixture.Result.Excluded.Select(mutant => mutant.Mutation.DisplayName)).Contains(name);
+        _ = await Assert
+            .That(fixture.Result.Included.Select(mutant => mutant.Mutation.DisplayName))
+            .DoesNotContain(name);
     }
 
     [Test]

@@ -206,10 +206,15 @@ mutant into the copy of the assembly that host runs against, so that a child pro
 environment runs the same mutant. Mutants that cannot be switched without changing their behavior, for example in
 constants, expression trees or where `[CallerArgumentExpression]` observes the source text of an argument or
 extension receiver, including what `foreach`, a spread or a query hands to the method it finds by name,
-and those whose own build adds or removes lines and so moves what `[CallerLineNumber]` reports below them,
-are built on their own,
+those whose own build adds or removes lines and so moves what `[CallerLineNumber]` reports below them,
+or where a variable declared in the mutated code stays in scope behind it, are built on their own,
 each with a fresh copy of the test output. The output tells how
 many mutants took which path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
+
+Multi-line string literals, collection expressions, `?.` chains, variables declared inside a lambda or block and
+conditional expressions of mutable structs are switched too, except where one of the reasons above applies. In the
+switched copy a multi-line string literal is written on one line with the same value, so that no line number
+changes. A `u8` literal, a multi-line `$@"..."` string and a format clause with escapes keep their own build.
 
 The run without an active mutant gets the whole `--timeout-seconds`, like the baseline; every mutant gets the
 [timeout per mutant](#timeout-per-mutant).
