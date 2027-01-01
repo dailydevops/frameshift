@@ -237,6 +237,55 @@ public class TestSelectionTests
         _ = await Assert.That(output.ToString()).DoesNotContain(" 0 run those first");
     }
 
+    // A hit the test method is not trusted for: it must send the mutant to the full suite however often and on
+    // whichever thread the mutant was hit inside the test before.
+    [Test]
+    [Arguments( // A callback of an already cancelled token.
+        "using var source = new System.Threading.CancellationTokenSource(); source.Cancel(); "
+            + "source.Token.Register(() => Add(a));"
+    )]
+    [Arguments( // A callback run by the cancellation.
+        "using var source = new System.Threading.CancellationTokenSource(); "
+            + "source.Token.Register(state => Add((int)state), a); source.Cancel();"
+    )]
+    [Arguments("new Inline().Post(_ => Add(a), null);")] // A synchronization context that runs inline.
+    [Arguments( // A later hit on the same thread.
+        "Add(a); new System.Threading.Tasks.Task(() => Add(a)).RunSynchronously();"
+    )]
+    [Arguments("for (var i = 0; i < 1001; i++) { Add(a); }")] // More hits than are checked.
+    public async Task ExecuteAsync_MutantHitWhereTheTestIsNotTrusted_RunsTheFullSuite(string body)
+    {
+        var production =
+            "namespace Fixture; public static class Subject "
+            + $"{{ public static void F(int a) {{ {body} }} private static int Add(int a) => a + 1; "
+            + "private sealed class Inline : System.Threading.SynchronizationContext { "
+            + "public override void Post(System.Threading.SendOrPostCallback d, object state) => d(state); } }";
+        const string suite =
+            "namespace Fixture; public sealed class Suite "
+            + "{ public void Calls() => Subject.F(1); public void Other() { } }";
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        var mutants = fixture
+            .Mutations.Where(m => string.Equals(m.Mutation.Original.ToString(), "a + 1", StringComparison.Ordinal))
+            .ToList();
+
+        _ = await Assert.That(mutants).IsNotEmpty();
+
+        foreach (var (mutation, tree) in mutants)
+        {
+            _ = fixture.TakeStartedTests();
+            var result = await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false);
+
+            _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.Survived);
+            // The reaching test first, then the whole suite.
+            _ = await Assert.That(fixture.TakeStartedTests().Length).IsEqualTo(3);
+        }
+    }
+
     [Test]
     public async Task ExecuteAsync_HangingSelectedTest_TimesOutAfterTheTimeoutDerivedFromIt()
     {
