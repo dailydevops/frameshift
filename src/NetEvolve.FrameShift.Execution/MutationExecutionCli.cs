@@ -522,37 +522,18 @@ internal static class MutationExecutionCli
         ImmutableArray<MetadataReference> framework,
         string testOutputDirectory,
         string productionAssemblyFileName
-    )
-    {
+    ) =>
         // The shared framework assemblies first: a framework-dependent build output directory never
         // contains them itself, see RuntimeAssemblyReferences. Everything actually sitting in the test
-        // output directory - NuGet package dependencies, the test assembly itself - comes after. A
-        // same-named file there overrides the shared one only with a higher version, as the host does.
-        var references = framework.ToDictionary(
-            reference => Path.GetFileName(reference.Display!),
-            StringComparer.OrdinalIgnoreCase
+        // output directory - NuGet package dependencies, the test assembly itself - comes after.
+        RuntimeAssemblyReferences.Merge(
+            framework,
+            Directory
+                .EnumerateFiles(testOutputDirectory, DllSearchPattern)
+                .Where(path =>
+                    !Path.GetFileName(path).Equals(productionAssemblyFileName, StringComparison.OrdinalIgnoreCase)
+                )
         );
-
-        foreach (var dllPath in Directory.EnumerateFiles(testOutputDirectory, DllSearchPattern))
-        {
-            var fileName = Path.GetFileName(dllPath);
-
-            if (
-                fileName.Equals(productionAssemblyFileName, StringComparison.OrdinalIgnoreCase)
-                || references.TryGetValue(fileName, out var shared) && !IsNewer(dllPath, shared.Display!)
-            )
-            {
-                continue;
-            }
-
-            references[fileName] = MetadataReference.CreateFromFile(dllPath);
-        }
-
-        return [.. references.Values];
-    }
-
-    private static bool IsNewer(string path, string other) =>
-        AssemblyName.GetAssemblyName(path).Version > AssemblyName.GetAssemblyName(other).Version;
 
     private static string DescribeLocation(Mutation mutation, SyntaxTree tree)
     {
