@@ -160,6 +160,7 @@ internal static class ProcessTestHostRunner
             WorkingDirectory = Path.GetDirectoryName(assemblyPath),
         };
 #pragma warning restore S4036
+        HostMemoryLimit.AddTo(startInfo.Environment);
         startInfo.ArgumentList.Add(ExecCommand);
         startInfo.ArgumentList.Add(assemblyPath);
 

@@ -53,6 +53,56 @@ public class ExecutionCliOptionsTests
     }
 
     [Test]
+    [Arguments(null, null)]
+    [Arguments("0", 0)]
+    [Arguments("512", 512)]
+    public async Task TryParse_MaxHostMemory_IsOptional(string? value, int? expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-options-");
+        var sourcePath = Path.Combine(directory.FullName, "Source.cs");
+
+        try
+        {
+            await File.WriteAllTextAsync(sourcePath, "class C;").ConfigureAwait(false);
+
+            var parsed = ExecutionCliOptions.TryParse(
+                [
+                    .. ValidArgs(sourcePath, directory.FullName),
+                    .. value is null ? Array.Empty<string>() : ["--max-host-memory-mb", value],
+                ],
+                out var options,
+                out _
+            );
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(parsed).IsTrue();
+                _ = await Assert.That(options!.MaxHostMemoryMegabytes).IsEqualTo(expected);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("-1")]
+    [Arguments("2.5")]
+    [Arguments("many")]
+    public async Task TryParse_InvalidMaxHostMemory_Fails(string value)
+    {
+        var parsed = ExecutionCliOptions.TryParse(["--max-host-memory-mb", value], out var options, out var error);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(parsed).IsFalse();
+            _ = await Assert.That(options).IsNull();
+            _ = await Assert.That(error).IsEqualTo($"'{value}' is not a number of MiB, 0 or more.");
+        }
+    }
+
+    [Test]
     public async Task TryParse_ExplicitTimeout_OverridesTheDefault()
     {
         var directory = Directory.CreateTempSubdirectory("frameshift-cli-options-");

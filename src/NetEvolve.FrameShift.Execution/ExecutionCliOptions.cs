@@ -20,6 +20,7 @@ internal sealed class ExecutionCliOptions
     private const string TestArgumentFlag = "--test-arg";
     private const string TimeoutFlag = "--timeout-seconds";
     private const string WorkersFlag = "--workers";
+    private const string MaxHostMemoryFlag = "--max-host-memory-mb";
     private const string ReportFormatFlag = "--report-format";
     private const string ReportPathFlag = "--report-path";
 
@@ -93,6 +94,12 @@ internal sealed class ExecutionCliOptions
     public int Workers { get; }
 
     /// <summary>
+    /// Gets the managed heap limit of every test host in MiB as given by <c>--max-host-memory-mb</c>,
+    /// <c>0</c> for none, or <see langword="null" /> to derive it, see <see cref="HostMemoryLimit" />.
+    /// </summary>
+    public int? MaxHostMemoryMegabytes { get; private init; }
+
+    /// <summary>
     /// Gets the arguments passed to every test host, unchanged and in the order given.
     /// </summary>
     public ImmutableArray<string> TestArguments { get; }
@@ -134,7 +141,7 @@ internal sealed class ExecutionCliOptions
     /// The usage text printed on a parse failure or an explicit <c>--help</c>.
     /// </summary>
     public static string Usage => $"""
-        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{MutateFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
+        Usage: frameshift {TestOutputFlag} <dir> {ProductionAssemblyFlag} <file.dll> {TestAssemblyFlag} <file.dll> {SourceFlag} <file.cs> [{SourceFlag} <file.cs> ...] [{MutateFlag} <file.cs> ...] [{TimeoutFlag} <seconds>] [{WorkersFlag} <n>] [{MaxHostMemoryFlag} <n>] [{TestArgumentFlag} <arg> ...] [{ReportFormatFlag} <console|html|markdown|github-summary>] [{ReportPathFlag} <file>]
 
           {TestOutputFlag}         The build output directory of the test project (contains the test
                                    assembly, the production assembly and every dependency of both).
@@ -155,6 +162,10 @@ internal sealed class ExecutionCliOptions
           {WorkersFlag}            How many mutants are executed at the same time. Defaults to half the
                                    processors, at least 1. Use 1 if the tests share ports, databases or
                                    files with fixed paths.
+          {MaxHostMemoryFlag} The managed heap limit of every test host in MiB, the baseline included.
+                                   Defaults to 75 % of the total memory divided by {WorkersFlag}, at least
+                                   2048. 0 sets no limit. A DOTNET_GCHeapHardLimit or
+                                   DOTNET_GCHeapHardLimitPercent already set is left as it is.
           {TestArgumentFlag}           An argument passed unchanged to every test host. Repeatable. Mutant runs
                                    stop at the first failing test without one. A run whose unmutated
                                    baseline runs no test ends without a score.
@@ -204,7 +215,10 @@ internal sealed class ExecutionCliOptions
             raw.TestArguments.ToImmutable(),
             raw.ReportFormat,
             raw.ReportPath
-        );
+        )
+        {
+            MaxHostMemoryMegabytes = raw.MaxHostMemoryMegabytes,
+        };
 
         return true;
     }
@@ -282,6 +296,14 @@ internal sealed class ExecutionCliOptions
                 }
 
                 raw.Workers = workers;
+                break;
+            case MaxHostMemoryFlag:
+                if (!TryParseMaxHostMemory(value, out var megabytes, out error))
+                {
+                    return false;
+                }
+
+                raw.MaxHostMemoryMegabytes = megabytes;
                 break;
             case ReportFormatFlag:
                 if (!TryParseReportFormat(value, out var reportFormat, out error))
@@ -469,6 +491,21 @@ internal sealed class ExecutionCliOptions
         return [.. raw.SourceFilePaths.Where(path => mutated.Contains(Path.GetFullPath(path)))];
     }
 
+    private static bool TryParseMaxHostMemory(string value, out int megabytes, [NotNullWhen(false)] out string? error)
+    {
+        // NumberStyles.None: digits only, so a negative number is rejected as well.
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out megabytes))
+        {
+            error = $"'{value}' is not a number of MiB, 0 or more.";
+
+            return false;
+        }
+
+        error = null;
+
+        return true;
+    }
+
     /// <summary>
     /// The unvalidated values collected while scanning the command line, before they are checked and
     /// turned into an <see cref="ExecutionCliOptions" />.
@@ -490,6 +527,8 @@ internal sealed class ExecutionCliOptions
         public int TimeoutSeconds { get; set; }
 
         public int Workers { get; set; }
+
+        public int? MaxHostMemoryMegabytes { get; set; }
 
         public ReportFormat ReportFormat { get; set; }
 
