@@ -392,7 +392,8 @@ progress line names the reason:
 
 This covers mutants that are syntactically identical to the original, that fold to the same constant outside
 of an argument or attribute argument list, a receiver, a `foreach` source, a query, a collection initializer or expression and an interpolation hole, or that sit in an already
-unreachable statement. These are the mutants the analyzer reports as
+unreachable statement. A mutant that adds or removes lines is executed all the same, because it moves what
+`[CallerLineNumber]` reports below it. These are the mutants the analyzer reports as
 [FSH0002](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0002.md). Those it excludes by
 policy ([FSH0008](https://github.com/dailydevops/frameshift/blob/main/docs/rules/FSH0008.md)) can still be
 killed, so they are executed. A mutant that does not compile is still reported as `Build failed`. Such a mutant counts into the

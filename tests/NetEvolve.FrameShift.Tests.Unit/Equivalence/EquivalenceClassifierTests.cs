@@ -111,6 +111,19 @@ public class EquivalenceClassifierTests
     }
 
     [Test]
+    public async Task Classify_UnreachableMutantThatMovesLines_IsNotTrivial()
+    {
+        // The replacement drops the line break behind the operator, which [CallerLineNumber] observes below.
+        var source = WrapStatements(
+            "return left;\n        var unused = /*!*/2 +\n            3;\n        return unused;"
+        );
+
+        var verdict = ClassifyBinary(source, SyntaxKind.SubtractExpression);
+
+        _ = await Assert.That(verdict.IsProvablyEquivalent).IsFalse();
+    }
+
+    [Test]
     public async Task Classify_ContainingMemberOnlyThrows_IsTrivialThrowOnlyBody()
     {
         var source = WrapMember(

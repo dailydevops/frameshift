@@ -87,10 +87,10 @@ internal static class DuplicateMutants
     // Which calls in the branches read their line cannot be told reliably from the syntax: queries, spreads and
     // foreach call methods without any invocation. So every multi-line swap counts as moving lines.
     private static bool MovesLines(Mutation mutation, ConditionalExpressionSyntax conditional) =>
-        SchemataEligibility.ChangesLineCount(mutation)
+        mutation.ChangesLineCount()
         || (
             string.Equals(mutation.OperatorId, "conditional-expression.swap-branches", StringComparison.Ordinal)
-            && SchemataEligibility.CountLines(conditional.ToString()) > 1
+            && Mutation.CountLines(conditional.ToString()) > 1
         );
 
     private static bool IsProven(

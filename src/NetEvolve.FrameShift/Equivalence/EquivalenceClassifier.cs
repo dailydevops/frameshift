@@ -107,7 +107,7 @@ internal static class EquivalenceClassifier
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var noOp = ClassifyNoOpRewrite(mutation);
+        var noOp = UnlessLinesMove(mutation, ClassifyNoOpRewrite(mutation));
         if (noOp is not null)
         {
             return noOp;
@@ -115,13 +115,16 @@ internal static class EquivalenceClassifier
 
         // A proof wins over a policy, so the folded constant that is excluded by policy only counts after the
         // unreachable statement had its chance.
-        var folding = ClassifyConstantFolding(mutation, semanticModel, cancellationToken);
+        var folding = UnlessLinesMove(mutation, ClassifyConstantFolding(mutation, semanticModel, cancellationToken));
         if (folding is { IsProvablyEquivalent: true })
         {
             return folding;
         }
 
-        return ClassifyUnreachableStatement(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
+        return UnlessLinesMove(
+            mutation,
+            ClassifyUnreachableStatement(mutation, semanticModel, unreachableCodeDiagnosticsCache, cancellationToken)
+        )
             ?? folding
             ?? ClassifyRegexQuantifierShorthand(mutation, semanticModel, cancellationToken)
             ?? ClassifyThrowOnlyBody(mutation)
@@ -131,6 +134,13 @@ internal static class EquivalenceClassifier
             ?? ClassifyExcludedMember(mutation, semanticModel, cancellationToken)
             ?? EquivalenceVerdict.NotTrivial;
     }
+
+    /// <summary>
+    /// Withdraws a proof for a mutant that adds or removes lines: it moves the code below it, which
+    /// <c>[CallerLineNumber]</c> observes. A policy verdict claims no such proof and stays.
+    /// </summary>
+    private static EquivalenceVerdict? UnlessLinesMove(Mutation mutation, EquivalenceVerdict? verdict) =>
+        verdict is { IsProvablyEquivalent: true } && mutation.ChangesLineCount() ? null : verdict;
 
     /// <summary>
     /// Determines whether the replacement is syntactically the same code as the original.

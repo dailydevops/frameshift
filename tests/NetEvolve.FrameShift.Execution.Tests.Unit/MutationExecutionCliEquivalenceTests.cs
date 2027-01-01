@@ -192,6 +192,31 @@ public class MutationExecutionCliEquivalenceTests
         return passed ? 0 : 1;
         """;
 
+    private const string MultiLineSource = """
+        namespace Fixture;
+
+        public static class Lines
+        {
+            public static void Unreached()
+            {
+                return;
+                System.Console.WriteLine(
+                    "never"
+                );
+            }
+
+            public static int Below() => Here();
+
+            private static int Here([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) => line;
+        }
+        """;
+
+    private const string MultiLineHostSource = """
+        System.IO.File.WriteAllText(System.IO.Path.Combine(@"{RunLog}", System.Guid.NewGuid().ToString("N")), "");
+
+        return Fixture.Lines.Below() == 13 ? 0 : 1;
+        """;
+
     private const string ProductionAssemblyFileName = "Production.dll";
     private const string TestHostAssemblyFileName = "TestHost.dll";
     private const string SkippedMarker = "-> Survived (not executed: ";
@@ -345,6 +370,25 @@ public class MutationExecutionCliEquivalenceTests
         var executed = await fixture.ExecuteEveryMutantAsync().ConfigureAwait(false);
 
         _ = await Assert.That(score.Results.Select(Describe)).IsEquivalentTo(executed.Results.Select(Describe));
+    }
+
+    [Test]
+    public async Task RunAsync_UnreachableRemovalThatMovesLines_IsExecutedAndKilled()
+    {
+        using var fixture = await Fixture.CreateAsync(MultiLineSource, MultiLineHostSource).ConfigureAwait(false);
+
+        var (score, _) = await fixture.RunCliAsync().ConfigureAwait(false);
+
+        var removal = score.Results.Single(result =>
+            result.Mutation.OperatorId.StartsWith("statement-removal", StringComparison.Ordinal)
+            && result.Mutation.Original.ToString().Contains("never", StringComparison.Ordinal)
+        );
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(removal.EquivalenceReason).IsNull();
+            _ = await Assert.That(removal.Verdict).IsEqualTo(MutantVerdict.Killed);
+        }
     }
 
     private static string Describe(MutantExecutionResult result) =>
