@@ -245,8 +245,9 @@ For some mutants the tests reaching them may not be all that can kill them, name
 
 - in a static initializer,
 - without the test method on the stack: in a fixture, a set up or tear down method, a test class
-  constructor, a data source, on the thread pool, on a thread or task of its own, in a child process, or after
-  an `await` in a method other than the test method.
+  constructor, a data source, on the thread pool, on a thread or task of its own, or in a child process,
+- in a task, or in an async method or lambda other than the test method, even before its first `await`. Whether
+  such code runs on the stack of the test or elsewhere can depend on how busy the machine is.
 
 Whether a test waits for such work cannot be told. So the reaching tests run first, and only a failure among them
 counts: the mutant is `Killed`. Otherwise, a timeout included, the full suite runs as described above and decides.

@@ -34,8 +34,8 @@ internal static class MutantSchemataBuilder
 
     /// <summary>
     /// The environment variable naming the method of the only test of a recording run. While it is set, a mutant
-    /// reached in a type initializer or without that method on the stack is also recorded as reached outside
-    /// the test.
+    /// reached in a type initializer, without that method on the stack or through a task or another async method
+    /// is also recorded as reached outside the test.
     /// </summary>
     public const string TestMethodVariableName = "FRAMESHIFT_TEST_METHOD";
 
@@ -170,9 +170,22 @@ internal static class MutantSchemataBuilder
                         {
                             found = found || IsTestType(type);
                         }
+
+                        // Between the mutant and the test. Whether such work runs here or without the test on the
+                        // stack depends on timing: an await may not yield, a waiting thread may run a task itself.
+                        if (!found && RunsAsWork(type))
+                        {
+                            return false;
+                        }
                     }
 
                     return found;
+                }
+
+                private static bool RunsAsWork(global::System.Type type)
+                {
+                    return typeof(global::System.Threading.Tasks.Task).IsAssignableFrom(type)
+                        || typeof(global::System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(type);
                 }
 
                 private static bool IsTestType(global::System.Type type)
