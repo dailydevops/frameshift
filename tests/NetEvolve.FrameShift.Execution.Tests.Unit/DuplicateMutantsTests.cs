@@ -1,6 +1,7 @@
 namespace NetEvolve.FrameShift.Execution.Tests.Unit;
 
 using System.Collections.Immutable;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using NetEvolve.FrameShift.Mutations;
@@ -107,7 +108,7 @@ public class DuplicateMutantsTests
     [Arguments("Negated", "swap-branches,negate-condition,remove-negation")]
     [Arguments("Doubles", "swap-branches,negate-condition,negate-condition")]
     [Arguments("Call", "swap-branches,negate-condition,negate-condition")]
-    [Arguments("MultiLine", "swap-branches,negate-condition,negate-condition")]
+    [Arguments("MultiLine", "negate-condition,negate-condition")]
     [Arguments("UserNegation", "")]
     [Arguments("UserTrue", "")]
     [Arguments("UserConversion", "")]
@@ -123,30 +124,15 @@ public class DuplicateMutantsTests
     [Arguments("ConditionalReceiver", "")]
     [Arguments("Creation", "")]
     [Arguments("Derived", "")]
-    [Arguments("Lines", "")]
+    [Arguments("Lines", "negate-condition,negate-condition")]
     public async Task Group_Member_GroupsOnlyProvablyIdenticalMutants(string member, string expected)
     {
-        var tree = CSharpSyntaxTree.ParseText(Source, path: "Subject.cs");
-        var compilation = CSharpCompilation.Create(
-            "Fixture",
-            [tree],
-            RuntimeReferences.Default,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-        );
-        var root = await tree.GetRootAsync().ConfigureAwait(false);
-        var mutations = MutantGenerator
-            .CreateMutations(root, compilation.GetSemanticModel(tree), CancellationToken.None)
-            .Select(mutation => (Mutation: mutation, Tree: tree))
-            .Where(entry => IsIn(entry.Mutation, member))
-            .ToImmutableArray<(Mutation Mutation, SyntaxTree Tree)>();
+        var (compilation, mutations) = await CompileAsync(Source, member).ConfigureAwait(false);
 
         var groups = DuplicateMutants.Group(compilation, mutations);
 
         using (Assert.Multiple())
         {
-            _ = await Assert
-                .That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
-                .IsEmpty();
             _ = await Assert.That(mutations).IsNotEmpty();
             _ = await Assert
                 .That(groups.SelectMany(group => group).Order())
@@ -162,6 +148,126 @@ public class DuplicateMutantsTests
                     )
                 )
                 .IsEqualTo(expected);
+        }
+    }
+
+    private const string CallerLines = """
+        namespace Fixture;
+
+        using System;
+        using System.Collections.Generic;
+        using System.Runtime.CompilerServices;
+
+        public sealed class Lines
+        {
+            public int Select(Func<int, int> selector, [CallerLineNumber] int line = 0) => line;
+        }
+
+        public static class Extensions
+        {
+            public static IEnumerator<int> GetEnumerator(this Lines lines, [CallerLineNumber] int line = 0)
+            {
+                yield return line;
+            }
+        }
+
+        public static class Subject
+        {
+            private static int Line([CallerLineNumber] int line = 0) => line;
+
+            public static int Call(bool c) => c
+                ? Line()
+                : 0;
+            public static int Query(bool c) => c
+                ? (from x in new Lines() select x)
+                : 0;
+            public static int Spread(bool c) => c
+                ? ((int[])[.. new Lines()])[0]
+                : 0;
+            public static int Loop(bool c) => c
+                ? new Func<int>(() => { foreach (var x in new Lines()) return x; return 0; })()
+                : 0;
+        }
+        """;
+
+    [Test]
+    [Arguments("Call")]
+    [Arguments("Query")]
+    [Arguments("Spread")]
+    [Arguments("Loop")]
+    public async Task Group_MultiLineCallerLine_GroupsOnlyMutantsWithTheSameBehavior(string member)
+    {
+        var (compilation, mutations) = await CompileAsync(CallerLines, member).ConfigureAwait(false);
+        var results = mutations.Select(entry => Run(compilation, entry, member)).ToList();
+        var groups = DuplicateMutants.Group(compilation, mutations);
+
+        using (Assert.Multiple())
+        {
+            // The mutants are no identical programs: swapping the branches moves the call.
+            _ = await Assert.That(results.Distinct(StringComparer.Ordinal).Count()).IsGreaterThan(1);
+
+            foreach (var group in groups)
+            {
+                _ = await Assert
+                    .That(group.Select(index => results[index]).Distinct(StringComparer.Ordinal).Count())
+                    .IsEqualTo(1);
+            }
+
+            _ = await Assert.That(groups.Count(group => group.Length > 1)).IsEqualTo(1);
+        }
+    }
+
+    private static async Task<(
+        CSharpCompilation Compilation,
+        ImmutableArray<(Mutation Mutation, SyntaxTree Tree)> Mutations
+    )> CompileAsync(string source, string member)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, path: "Subject.cs");
+        var compilation = CSharpCompilation.Create(
+            "Fixture",
+            [tree],
+            RuntimeReferences.Default,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        );
+        var root = await tree.GetRootAsync().ConfigureAwait(false);
+        var mutations = MutantGenerator
+            .CreateMutations(root, compilation.GetSemanticModel(tree), CancellationToken.None)
+            .Select(mutation => (Mutation: mutation, Tree: tree))
+            .Where(entry => IsIn(entry.Mutation, member))
+            .ToImmutableArray<(Mutation Mutation, SyntaxTree Tree)>();
+
+        _ = await Assert
+            .That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty();
+
+        return (compilation, mutations);
+    }
+
+    // What the member returns for both conditions when the mutant is built on its own.
+    private static string Run(Compilation compilation, (Mutation Mutation, SyntaxTree Tree) mutant, string member)
+    {
+        var bytes = MutantAssemblyBuilder.TryEmit(compilation, mutant.Mutation, mutant.Tree).AssemblyBytes;
+
+        if (bytes is null)
+        {
+            return "build failed";
+        }
+
+        var context = new AssemblyLoadContext("duplicates", isCollectible: true);
+
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            var method = context
+                .LoadFromStream(stream)
+                .GetType("Fixture.Subject", throwOnError: true)!
+                .GetMethod(member)!;
+
+            return $"{method.Invoke(null, [true])},{method.Invoke(null, [false])}";
+        }
+        finally
+        {
+            context.Unload();
         }
     }
 

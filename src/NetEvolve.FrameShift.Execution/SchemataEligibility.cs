@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 using NetEvolve.FrameShift.Mutations;
 using NetEvolve.FrameShift.Mutations.Operators;
 
@@ -33,6 +34,8 @@ internal static class SchemataEligibility
         if (
             target is null
             || ConstantContext.IsRequired(original)
+            // Its own build moves every line below it, which the schemata assembly cannot.
+            || ChangesLineCount(mutant.Mutation)
             || !compilation.ContainsSyntaxTree(mutant.Tree)
             || !mutant.Tree.GetRoot(cancellationToken).Contains(original)
         )
@@ -61,6 +64,16 @@ internal static class SchemataEligibility
 
         return Bind(compilation, model, mutant, target, replacement, cancellationToken);
     }
+
+    /// <summary>
+    /// Whether the own build of <paramref name="mutation" /> has another number of lines, which
+    /// <c>[CallerLineNumber]</c> observes below it.
+    /// </summary>
+    internal static bool ChangesLineCount(Mutation mutation) =>
+        CountLines(mutation.Original.ToFullString())
+        != CountLines(mutation.Replacement.WithTriviaFrom(mutation.Original).ToFullString());
+
+    internal static int CountLines(string text) => SourceText.From(text).Lines.Count;
 
     /// <summary>
     /// The node the switch goes around: the mutated node itself, the call owning a mutated argument or element
@@ -259,6 +272,8 @@ internal static class SchemataEligibility
                                 or ElementAccessExpressionSyntax
                                 or ElementBindingExpressionSyntax
                                 or ImplicitElementAccessSyntax
+                                // Reflection shows the line an attribute constructor received.
+                                or AttributeSyntax
                         && (
                             HasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
                             || HasCallerParameter(node, model, "CallerLineNumberAttribute")
@@ -266,6 +281,9 @@ internal static class SchemataEligibility
                     )
                     || HiddenCallHasCallerParameter(node, model, "CallerArgumentExpressionAttribute")
                     || HiddenCallHasCallerParameter(node, model, "CallerLineNumberAttribute")
+                    // The Dispose method of a ref struct may take the line, so every using counts.
+                    || node is UsingStatementSyntax
+                    || (node is LocalDeclarationStatementSyntax local && !local.UsingKeyword.IsKind(SyntaxKind.None))
                 );
     }
 
