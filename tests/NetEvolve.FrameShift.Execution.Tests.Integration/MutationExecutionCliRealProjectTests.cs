@@ -29,7 +29,7 @@ public partial class MutationExecutionCliRealProjectTests
 
         public sealed class Calculator
         {
-            public int Add(int left, int right) => left + right;
+            public int Add(int left, int right) => System.Linq.Enumerable.Sum(new int[] { left }) + right;
 
             public int AlwaysZero() => 0;
         }
@@ -44,14 +44,20 @@ public partial class MutationExecutionCliRealProjectTests
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan MutantTimeout = TimeSpan.FromSeconds(30);
 
+    // Linq lives outside System.Private.CoreLib, so the host of an older runtime binds its version.
     [Test]
-    public async Task RunAsync_RealSdkBuiltProject_MatchesTheExpectedScore()
+    [Arguments("net8.0")]
+    [Arguments("net10.0")]
+    public async Task RunAsync_RealSdkBuiltProject_MatchesTheExpectedScore(string targetFramework)
     {
         var projectDirectory = Directory.CreateTempSubdirectory("frameshift-cli-real-project-").FullName;
 
         try
         {
-            var (productionSourcePath, testOutputDirectory) = await CreateAndBuildProjectAsync(projectDirectory)
+            var (productionSourcePath, testOutputDirectory) = await CreateAndBuildProjectAsync(
+                    projectDirectory,
+                    targetFramework
+                )
                 .ConfigureAwait(false);
 
             var parsed = ExecutionCliOptions.TryParse(
@@ -80,7 +86,7 @@ public partial class MutationExecutionCliRealProjectTests
             using (Assert.Multiple())
             {
                 _ = await Assert.That(score.BuildFailed).IsEqualTo(0);
-                _ = await Assert.That(score.Killed).IsEqualTo(4);
+                _ = await Assert.That(score.Killed).IsEqualTo(5);
                 _ = await Assert.That(score.Survived).IsEqualTo(1);
             }
         }
@@ -91,7 +97,8 @@ public partial class MutationExecutionCliRealProjectTests
     }
 
     private static async Task<(string ProductionSourcePath, string TestOutputDirectory)> CreateAndBuildProjectAsync(
-        string projectDirectory
+        string projectDirectory,
+        string targetFramework = "net10.0"
     )
     {
         var productionDirectory = Path.Combine(projectDirectory, "Production");
@@ -103,10 +110,10 @@ public partial class MutationExecutionCliRealProjectTests
         await File.WriteAllTextAsync(productionSourcePath, ProductionSource).ConfigureAwait(false);
         await File.WriteAllTextAsync(
                 Path.Combine(productionDirectory, "Production.csproj"),
-                """
+                $"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
+                    <TargetFramework>{targetFramework}</TargetFramework>
                   </PropertyGroup>
                 </Project>
                 """
@@ -118,11 +125,11 @@ public partial class MutationExecutionCliRealProjectTests
         var testHostProjectPath = Path.Combine(testHostDirectory, "TestHost.csproj");
         await File.WriteAllTextAsync(
                 testHostProjectPath,
-                """
+                $"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
                     <OutputType>Exe</OutputType>
-                    <TargetFramework>net10.0</TargetFramework>
+                    <TargetFramework>{targetFramework}</TargetFramework>
                   </PropertyGroup>
                   <ItemGroup>
                     <ProjectReference Include="../Production/Production.csproj" />
@@ -134,7 +141,7 @@ public partial class MutationExecutionCliRealProjectTests
 
         await RunDotnetBuildAsync(testHostProjectPath).ConfigureAwait(false);
 
-        var testOutputDirectory = Path.Combine(testHostDirectory, "bin", "Debug", "net10.0");
+        var testOutputDirectory = Path.Combine(testHostDirectory, "bin", "Debug", targetFramework);
 
         return (productionSourcePath, testOutputDirectory);
     }

@@ -54,7 +54,20 @@ internal static class MutationExecutionCli
         HostMemoryLimit.Apply(options);
 
         var runStart = Stopwatch.GetTimestamp();
-        var (compilation, sourceTrees) = CreateCompilation(options);
+        CSharpCompilation compilation;
+        ImmutableArray<SyntaxTree> sourceTrees;
+
+        try
+        {
+            (compilation, sourceTrees) = CreateCompilation(options);
+        }
+        catch (InvalidOperationException exception)
+        {
+            await output.WriteLineAsync("Baseline failed: " + exception.Message).ConfigureAwait(false);
+
+            return null;
+        }
+
         var baselineStart = Stopwatch.GetTimestamp();
 
         if (
@@ -462,7 +475,11 @@ internal static class MutationExecutionCli
         );
 
         var trees = sourceTrees.Add(versionTree);
-        var references = CollectReferences(options.TestOutputDirectory, options.ProductionAssemblyFileName);
+        var references = CollectReferences(
+            RuntimeAssemblyReferences.Resolve(Path.Combine(options.TestOutputDirectory, options.TestAssemblyFileName)),
+            options.TestOutputDirectory,
+            options.ProductionAssemblyFileName
+        );
         var assemblyName = Path.GetFileNameWithoutExtension(options.ProductionAssemblyFileName);
         var compilation = CSharpCompilation.Create(
             assemblyName,
@@ -501,37 +518,41 @@ internal static class MutationExecutionCli
     /// assembly itself, which is recompiled fresh from <see cref="ExecutionCliOptions.SourceFilePaths" />
     /// instead.
     /// </summary>
-    private static ImmutableArray<MetadataReference> CollectReferences(
+    internal static ImmutableArray<MetadataReference> CollectReferences(
+        ImmutableArray<MetadataReference> framework,
         string testOutputDirectory,
         string productionAssemblyFileName
     )
     {
         // The shared framework assemblies first: a framework-dependent build output directory never
         // contains them itself, see RuntimeAssemblyReferences. Everything actually sitting in the test
-        // output directory - NuGet package dependencies, the test assembly itself - comes after, and a
-        // same-named file there never overrides the shared one.
-        var references = ImmutableArray.CreateBuilder<MetadataReference>();
-        references.AddRange(RuntimeAssemblyReferences.Shared);
-
-        var sharedFileNames = RuntimeAssemblyReferences.Shared.Select(reference =>
-            Path.GetFileName(reference.Display ?? string.Empty)
+        // output directory - NuGet package dependencies, the test assembly itself - comes after. A
+        // same-named file there overrides the shared one only with a higher version, as the host does.
+        var references = framework.ToDictionary(
+            reference => Path.GetFileName(reference.Display!),
+            StringComparer.OrdinalIgnoreCase
         );
-        var excludedFileNames = sharedFileNames
-            .Append(productionAssemblyFileName)
-            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var dllPath in Directory.EnumerateFiles(testOutputDirectory, DllSearchPattern))
         {
-            if (excludedFileNames.Contains(Path.GetFileName(dllPath)))
+            var fileName = Path.GetFileName(dllPath);
+
+            if (
+                fileName.Equals(productionAssemblyFileName, StringComparison.OrdinalIgnoreCase)
+                || references.TryGetValue(fileName, out var shared) && !IsNewer(dllPath, shared.Display!)
+            )
             {
                 continue;
             }
 
-            references.Add(MetadataReference.CreateFromFile(dllPath));
+            references[fileName] = MetadataReference.CreateFromFile(dllPath);
         }
 
-        return references.ToImmutable();
+        return [.. references.Values];
     }
+
+    private static bool IsNewer(string path, string other) =>
+        AssemblyName.GetAssemblyName(path).Version > AssemblyName.GetAssemblyName(other).Version;
 
     private static string DescribeLocation(Mutation mutation, SyntaxTree tree)
     {

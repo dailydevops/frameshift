@@ -323,6 +323,15 @@ unmutated sources. The effective value is printed before the first mutant. A fas
 endless loop after seconds, and `--timeout-seconds` can only lower the value, not raise it above the
 derived one.
 
+### Runtime the mutants are compiled against
+
+An assembly compiled against a newer runtime than the one executing it does not load. The tool therefore reads the
+target framework of the test project from its `runtimeconfig.json` and compiles the mutants against the installed
+`Microsoft.NETCore.App` of that major version, as listed by `dotnet --list-runtimes`. Without that version the
+newest patch of the next higher installed major is used, and without any the run fails before the baseline. An
+assembly in the test output with a higher version than the framework assembly of the same name wins, as in the
+test host.
+
 ### Memory limit per test host
 
 A mutant that turns a loop into an endless one can allocate until its timeout. Every test host, the baseline
