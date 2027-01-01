@@ -206,6 +206,7 @@ mutant into the copy of the assembly that host runs against, so that a child pro
 environment runs the same mutant. Mutants that cannot be switched without changing their behavior, for example in
 constants, expression trees or where `[CallerArgumentExpression]` observes the source text of an argument or
 extension receiver, including what `foreach`, a spread or a query hands to the method it finds by name,
+and those whose own build adds or removes lines and so moves what `[CallerLineNumber]` reports below them,
 are built on their own,
 each with a fresh copy of the test output. The output tells how
 many mutants took which path; [equivalent mutants](#equivalent-mutants) are not executed and count for neither.
@@ -454,8 +455,9 @@ and the copied verdict, which counts into the score as usual:
 
 This applies only if `c`, or `x`, is of type `bool`. It does not apply inside expression trees and query
 expressions, to conditionals whose source text a `[CallerArgumentExpression]` parameter can receive, inside
-collection expressions and interpolated string handlers, or to a multi-line conditional containing a call with a
-caller line or argument parameter. All such mutants are executed. Comparison and equality operators are never
+collection expressions and interpolated string handlers. Neither does it apply to swapping the branches of a
+multi-line conditional, which moves the lines `[CallerLineNumber]` reports, or to a mutant that adds or removes
+lines. All such mutants are executed. Comparison and equality operators are never
 grouped.
 
 ### Timings

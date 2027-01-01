@@ -14,7 +14,9 @@ using NetEvolve.FrameShift.Mutations;
 /// Only one case is proven: for <c>c ? a : b</c> with a <c>bool</c> condition, swapping the branches, negating
 /// the condition and, when <c>c</c> is <c>!x</c>, removing that negation all evaluate <c>a</c> and <c>b</c>
 /// under the opposite condition. The preferred error is to execute: anything that could tell the source of
-/// these mutants apart keeps them separate.
+/// these mutants apart keeps them separate. That includes line numbers, which <c>[CallerLineNumber]</c>
+/// observes: swapping the branches of a multi-line conditional moves them, whatever calls them, so such a swap
+/// is never grouped, and neither is a mutant that adds or removes lines.
 /// </remarks>
 internal static class DuplicateMutants
 {
@@ -41,7 +43,7 @@ internal static class DuplicateMutants
             var (mutation, tree) = mutations[index];
             List<int>? group = null;
 
-            if (FindNegated(mutation) is { } conditional)
+            if (FindNegated(mutation) is { } conditional && !MovesLines(mutation, conditional))
             {
                 if (!byConditional.TryGetValue(conditional, out group))
                 {
@@ -82,6 +84,15 @@ internal static class DuplicateMutants
             _ => null,
         };
 
+    // Which calls in the branches read their line cannot be told reliably from the syntax: queries, spreads and
+    // foreach call methods without any invocation. So every multi-line swap counts as moving lines.
+    private static bool MovesLines(Mutation mutation, ConditionalExpressionSyntax conditional) =>
+        SchemataEligibility.ChangesLineCount(mutation)
+        || (
+            string.Equals(mutation.OperatorId, "conditional-expression.swap-branches", StringComparison.Ordinal)
+            && SchemataEligibility.CountLines(conditional.ToString()) > 1
+        );
+
     private static bool IsProven(
         ConditionalExpressionSyntax conditional,
         SemanticModel model,
@@ -99,8 +110,7 @@ internal static class DuplicateMutants
             && !conditional.ContainsDirectives
             // The mutants differ in their source, which an expression tree or a caller attribute can observe.
             && !SchemataEligibility.IsInsideExpressionTree(conditional, model)
-            && !IsCapturedAsText(conditional, model, cancellationToken)
-            && !MovesCallerLines(conditional, model);
+            && !IsCapturedAsText(conditional, model, cancellationToken);
     }
 
     private static bool IsCapturedAsText(
@@ -151,20 +161,6 @@ internal static class DuplicateMutants
 
         return false;
     }
-
-    // Swapping branches of different heights moves the calls in them to other lines.
-    private static bool MovesCallerLines(ConditionalExpressionSyntax conditional, SemanticModel model) =>
-        conditional.ToString().Contains('\n', StringComparison.Ordinal)
-        && conditional
-            .DescendantNodes()
-            .Any(node =>
-                node is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax
-                && model.GetSymbolInfo(node).Symbol is IMethodSymbol method
-                && method.Parameters.Any(parameter =>
-                    HasAttribute(parameter, "CallerArgumentExpressionAttribute")
-                    || HasAttribute(parameter, "CallerLineNumberAttribute")
-                )
-            );
 
     private static bool HasAttribute(IParameterSymbol parameter, string attributeName) =>
         parameter

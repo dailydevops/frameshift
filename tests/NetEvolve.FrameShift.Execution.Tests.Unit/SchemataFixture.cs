@@ -43,6 +43,18 @@ internal static class SchemataFixture
             }
         }
 
+        public sealed class MarkAttribute : Attribute
+        {
+            public MarkAttribute([CallerLineNumber] int line = 0) => Line = line;
+
+            public int Line { get; }
+        }
+
+        public ref struct Scope
+        {
+            public void Dispose([CallerLineNumber] int line = 0) => Subject.Last = line;
+        }
+
         public static class Extensions
         {
             public static string Echo(this int value, [CallerArgumentExpression(nameof(value))] string text = "") => text + value;
@@ -111,6 +123,23 @@ internal static class SchemataFixture
             public static int Enumerate() { Bag? none = null; var bag = new Bag(); foreach (var item in none ?? bag) { } return bag.Calls; }
             public static int Await() => AwaitAsync().GetAwaiter().GetResult();
             private static async Task<int> AwaitAsync() { Bag? none = null; var bag = new Bag(); await (none ?? bag); return bag.Calls; }
+            public static int Last;
+            public static string Verbatim() => @"a
+        b";
+            public static void Reject(int a)
+            {
+                if (a < -100)
+                    throw new InvalidOperationException(
+                        "too small");
+            }
+            private static int Read(Func<int> call) => call.Method.GetCustomAttributes(false).OfType<MarkAttribute>().Single().Line;
+            public static int Marked(int a) => a +
+                Read([Mark] () => 1);
+            public static int Disposed(int a) => a + new Func<int>(() =>
+            {
+                using (new Scope()) { }
+                return Last;
+            })();
             public static int MultiLine(int a)
             {
                 return a +
@@ -165,7 +194,8 @@ internal static class SchemataFixture
                 Try(() => Subject.Refs()), Try(() => Subject.Lambdas(4)), Try(() => Subject.StaticValue()), Try(() => Subject.Span(1)),
                 Try(() => Subject.Coalescing(null)), Try(() => Subject.Coalescing(new Counter { Value = 5 })),
                 Try(() => Subject.Pattern(4)), Try(() => Subject.Out("3")), Try(() => Subject.Conditional(" a ")),
-                Try(() => Subject.Caller(1)), Try(() => Subject.Receiver(1)), Try(() => Subject.MultiLine(1)), Try(() => Subject.Enumerate()), Try(() => Subject.Await()), Try(() => Subject.Lines(1)));
+                Try(() => Subject.Caller(1)), Try(() => Subject.Receiver(1)), Try(() => Subject.MultiLine(1)), Try(() => Subject.Enumerate()), Try(() => Subject.Await()), Try(() => Subject.Lines(1)),
+                Try(() => Subject.Marked(0)), Try(() => Subject.Disposed(0)));
         }
         """;
 }

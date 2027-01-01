@@ -127,6 +127,8 @@ public class MutantSchemataBuilderTests
     [Arguments("public static string ConstantOverload()", false)]
     [Arguments("Expression<Func<int, int>> tree", false)]
     [Arguments("public static int Query(", false)]
+    [Arguments("public static int Marked(", false)]
+    [Arguments("public static int Disposed(", false)]
     public async Task Build_MutantsOfLine_AreIncludedOrExcluded(string marker, bool included)
     {
         var fixture = _fixture.Value;
