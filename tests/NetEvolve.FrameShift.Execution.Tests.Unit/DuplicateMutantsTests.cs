@@ -265,6 +265,10 @@ public class DuplicateMutantsTests
 
             return $"{method.Invoke(null, [true])},{method.Invoke(null, [false])}";
         }
+        catch (System.Reflection.TargetInvocationException exception)
+        {
+            return exception.InnerException!.GetType().Name;
+        }
         finally
         {
             context.Unload();
