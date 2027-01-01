@@ -31,6 +31,7 @@
       already tracks the newest Roslyn, so this variant is the correct compile-time surface.
     -->
     <ProjectReference Include="..\NetEvolve.FrameShift\NetEvolve.FrameShift.Roslyn5_6.csproj" />
+    <ProjectReference Include="..\NetEvolve.FrameShift.Execution.Hook\NetEvolve.FrameShift.Execution.Hook.csproj" />
   </ItemGroup>
   <ItemGroup Label="Test visibility">
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">

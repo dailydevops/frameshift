@@ -342,8 +342,21 @@ What the limit does not do:
 - It covers the managed heap only, not native memory.
 - It is derived from the total memory, not the free one. A machine already short of memory can still run out, and
   the floor of 2 GiB can be more than a small machine has for every worker.
-- A test that expects any exception, such as `Assert.Throws<Exception>`, or production code that catches
-  everything, can swallow the `OutOfMemoryException`. The mutant can then be reported as `Survived`.
+
+A test that expects any exception, such as `Assert.Throws<Exception>`, or production code that catches everything,
+could swallow the `OutOfMemoryException` and leave the mutant `Survived`. Every host therefore also loads a
+[startup hook](https://github.com/dotnet/runtime/blob/main/docs/design/features/host-startup-hook.md) which sees
+each `OutOfMemoryException` when it is thrown, before any `catch`. The hook does not measure memory:
+
+- The baseline only notes whether the suite raises one without a mutant. If it does, for example in a test of its
+  own error handling, no host is ended for it, a warning says so, and a swallowed one can again leave a mutant
+  `Survived`.
+- Otherwise every later host ends at the first one with exit code 70, and the mutant is `Killed`. This includes
+  one that the code raises itself, or that a single oversized allocation causes far below the limit. A host that
+  hangs while ending is `Timed out`.
+
+`--max-host-memory-mb 0` turns the hook off. It is not loaded by processes the tests start, and a test project
+that disables startup hooks (`System.StartupHookProvider.IsSupported`) runs without it.
 
 ### Test host arguments
 

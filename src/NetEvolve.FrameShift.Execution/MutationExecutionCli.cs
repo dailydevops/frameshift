@@ -67,6 +67,12 @@ internal static class MutationExecutionCli
         }
 
         var baselineDuration = Stopwatch.GetElapsedTime(baselineStart) - discarded;
+
+        if (HostMemoryLimit.EndOnOutOfMemory() is { } warning)
+        {
+            await output.WriteLineAsync(warning).ConfigureAwait(false);
+        }
+
         var mutations = CreateMutations(
             compilation,
             sourceTrees.Where(tree => options.MutatedFilePaths.Contains(tree.FilePath, StringComparer.Ordinal))

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!--
+      Loaded into the test host through DOTNET_STARTUP_HOOKS, so it targets the oldest runtime a test project
+      can run on instead of the one of the tool. Ships inside the tool package only.
+    -->
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

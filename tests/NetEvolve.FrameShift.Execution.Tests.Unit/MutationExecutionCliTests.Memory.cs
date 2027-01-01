@@ -37,6 +37,61 @@ public partial class MutationExecutionCliTests
         _ = await Assert.That(output).Contains(expected);
     }
 
+    // The catch-all swallows the OutOfMemoryException of the runaway mutant, so that the host exits with 0.
+    [Test]
+    [Arguments("128", "'x++ => x--' -> Killed")]
+    [Arguments("0", "'x++ => x--' -> Survived")]
+    public async Task RunAsync_SwallowedOutOfMemory_IsNotASurvivor(string megabytes, string expected)
+    {
+        var (_, output) = await RunAllocatingAsync(
+                """
+                var sink = new System.Collections.Generic.List<byte[]>();
+
+                try
+                {
+                    Fixture.Filler.Fill(3, sink, count => { if (count == 256) System.Environment.Exit(0); });
+                }
+                catch (System.Exception)
+                {
+                    return 0;
+                }
+
+                return sink.Count == 3 ? 0 : 1;
+                """,
+                megabytes
+            )
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(output).Contains(expected);
+    }
+
+    [Test]
+    public async Task RunAsync_SuiteRaisingOutOfMemoryItself_IsNotEndedForIt()
+    {
+        var (_, output) = await RunAllocatingAsync(
+                """
+                try
+                {
+                    throw new System.OutOfMemoryException();
+                }
+                catch (System.OutOfMemoryException)
+                {
+                }
+
+                return 0;
+                """,
+                "128"
+            )
+            .ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(output).Contains("-> Survived");
+            _ = await Assert.That(output).DoesNotContain("-> Killed");
+            _ = await Assert.That(output).Contains("raises an OutOfMemoryException without a mutant");
+        }
+    }
+
     [Test]
     public async Task RunAsync_BaselineAboveTheMemoryLimit_FailsAndNamesTheOption()
     {
