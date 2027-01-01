@@ -1,6 +1,7 @@
 ﻿namespace NetEvolve.FrameShift.Mutations;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Text;
 
 /// <summary>
 /// Describes a single candidate mutation, meaning the replacement of exactly one syntax node
@@ -132,6 +133,18 @@ internal sealed class Mutation
         var mutatedRoot = root.ReplaceNode(Original, Replacement.WithTriviaFrom(Original));
         return tree.WithRootAndOptions(mutatedRoot, tree.Options);
     }
+
+    /// <summary>
+    /// Whether the own build of this mutation has another number of lines, which
+    /// <c>[CallerLineNumber]</c> observes below it.
+    /// </summary>
+    public bool ChangesLineCount() =>
+        CountLines(Original.ToFullString()) != CountLines(Replacement.WithTriviaFrom(Original).ToFullString());
+
+    /// <summary>
+    /// Counts the lines of <paramref name="text" />.
+    /// </summary>
+    public static int CountLines(string text) => SourceText.From(text).Lines.Count;
 
     /// <inheritdoc />
     public override string ToString() => DisplayName;

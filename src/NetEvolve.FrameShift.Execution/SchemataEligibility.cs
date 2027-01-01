@@ -35,7 +35,7 @@ internal static class SchemataEligibility
             target is null
             || ConstantContext.IsRequired(original)
             // Its own build moves every line below it, which the schemata assembly cannot.
-            || ChangesLineCount(mutant.Mutation)
+            || mutant.Mutation.ChangesLineCount()
             || !compilation.ContainsSyntaxTree(mutant.Tree)
             || !mutant.Tree.GetRoot(cancellationToken).Contains(original)
         )
@@ -64,16 +64,6 @@ internal static class SchemataEligibility
 
         return Bind(compilation, model, mutant, target, replacement, cancellationToken);
     }
-
-    /// <summary>
-    /// Whether the own build of <paramref name="mutation" /> has another number of lines, which
-    /// <c>[CallerLineNumber]</c> observes below it.
-    /// </summary>
-    internal static bool ChangesLineCount(Mutation mutation) =>
-        CountLines(mutation.Original.ToFullString())
-        != CountLines(mutation.Replacement.WithTriviaFrom(mutation.Original).ToFullString());
-
-    internal static int CountLines(string text) => SourceText.From(text).Lines.Count;
 
     /// <summary>
     /// The node the switch goes around: the mutated node itself, the call owning a mutated argument or element
