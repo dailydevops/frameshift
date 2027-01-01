@@ -110,6 +110,13 @@ internal sealed class ExecutionCliOptions
     public bool SelectTests { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the tests are not recorded when that costs more than it can save,
+    /// see <see cref="TestSelection.IsRecordingWorthwhile" />. There is no flag for it: tests switch it off to
+    /// select tests on fixtures too small for recording to pay.
+    /// </summary>
+    public bool SkipUnprofitableRecording { get; set; } = true;
+
+    /// <summary>
     /// Gets the format the end-of-run report is written in. Defaults to <see cref="ReportFormat.Console" />.
     /// </summary>
     public ReportFormat ReportFormat { get; }

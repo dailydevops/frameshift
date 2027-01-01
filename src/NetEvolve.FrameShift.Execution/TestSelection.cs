@@ -13,7 +13,8 @@ using System.Globalization;
 /// Assumes tests that do not depend on each other. A mutant reached outside a test, for example in a type
 /// initializer, a fixture or background work, can only be killed by its selection: whether a test waits for such
 /// work cannot be told, so a selection that passes is followed by the whole suite. Without a selection, a mutant
-/// runs the whole suite straight away.
+/// runs the whole suite straight away. No test is recorded when that costs more than it can save, see
+/// <see cref="IsRecordingWorthwhile" />.
 /// </remarks>
 internal sealed class TestSelection
 {
@@ -30,6 +31,19 @@ internal sealed class TestSelection
     public SelectedTests? Find(int id) => _tests.GetValueOrDefault(id);
 
     /// <summary>
+    /// Whether recording every test takes no longer than it may save. Without a selection a mutant runs the whole
+    /// suite, so selecting tests saves it at most that. The number of workers divides both sides alike.
+    /// </summary>
+    /// <param name="tests">The number of tests.</param>
+    /// <param name="recordingHost">The time of one recording host, measured on a sample of the tests.</param>
+    /// <param name="mutants">The number of switched mutants.</param>
+    /// <param name="suite">The time of the run of the whole suite without an active mutant.</param>
+    // ponytail: ignores that workers slow each other down and that kills stop a suite early; refine if a
+    // project near the limit is measured to decide wrongly.
+    internal static bool IsRecordingWorthwhile(int tests, TimeSpan recordingHost, int mutants, TimeSpan suite) =>
+        tests * recordingHost <= mutants * suite;
+
+    /// <summary>
     /// Records the reaching tests of <paramref name="ids" />.
     /// </summary>
     /// <param name="options">The parsed command-line options.</param>
@@ -37,6 +51,7 @@ internal sealed class TestSelection
     /// <param name="recording">The recording whose directory is compiled into that assembly.</param>
     /// <param name="reached">The mutants the run of the whole suite reached, when known.</param>
     /// <param name="ids">The mutants to select tests for.</param>
+    /// <param name="suite">The time of the run of the whole suite without an active mutant.</param>
     /// <param name="cancellationToken">A token observed while the test hosts run.</param>
     /// <returns>The selection, when there is one, and what to tell the user either way.</returns>
     public static async Task<(TestSelection? Selection, string Message)> RecordAsync(
@@ -45,6 +60,7 @@ internal sealed class TestSelection
         ExecutionRecording recording,
         HashSet<int>? reached,
         int[] ids,
+        TimeSpan suite,
         CancellationToken cancellationToken
     )
     {
@@ -61,6 +77,18 @@ internal sealed class TestSelection
         {
             var context = new RecordingContext(options, assemblyBytes, workspaces);
             var tests = await context.ListAsync(cancellationToken).ConfigureAwait(false);
+
+            if (options.SkipUnprofitableRecording)
+            {
+                var recordingHost = await SampleAsync(context, tests, options.Workers, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!IsRecordingWorthwhile(tests.Count, recordingHost, ids.Length, suite))
+                {
+                    return Unavailable(DescribeCost(tests.Count, recordingHost, ids.Length, suite, options.Workers));
+                }
+            }
+
             var (runs, changing) = await RunAllAsync(context, tests, options.Workers, cancellationToken)
                 .ConfigureAwait(false);
             var lost = recording.Read(ExecutionRecording.FilePattern);
@@ -109,6 +137,34 @@ internal sealed class TestSelection
                 CultureInfo.InvariantCulture,
                 $"{message} A test of {changing} method(s) was not found again in a new test host; all their rows run together."
             );
+    }
+
+    private static string DescribeCost(int tests, TimeSpan recordingHost, int mutants, TimeSpan suite, int workers) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"recording {tests} test(s) is estimated to take {tests * recordingHost.TotalSeconds / workers:F0} s, "
+                + $"more than the {mutants * suite.TotalSeconds / workers:F0} s it could save across {mutants} "
+                + $"switched mutant(s) (recording host {recordingHost.TotalSeconds:F2} s, "
+                + $"full suite {suite.TotalSeconds:F2} s, {workers} worker(s))"
+        );
+
+    // Records two tests per worker, spread over the suite, as many at once as the recording does, and returns the
+    // mean time of their hosts. The records are discarded.
+    private static async Task<TimeSpan> SampleAsync(
+        RecordingContext context,
+        IReadOnlyList<TestUnit> tests,
+        int workers,
+        CancellationToken cancellationToken
+    )
+    {
+        var count = Math.Min(tests.Count, 2 * workers);
+        var sample = Enumerable.Range(0, count).Select(index => tests[index * tests.Count / count]).ToList();
+        var runs = await RunEachAsync(context, sample, workers, cancellationToken).ConfigureAwait(false);
+
+        // A test not found again has no time: recording finds that out, as without an estimate.
+        var times = runs.OfType<TestRecord>().Select(run => run.Host.Ticks).ToList();
+
+        return times.Count == 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)times.Average());
     }
 
     private static (TestSelection?, string) Unavailable(string reason) =>
@@ -239,7 +295,8 @@ internal sealed class TestSelection
         TimeSpan Duration,
         HashSet<int> Reached,
         HashSet<int> Outside,
-        TimeSpan Elapsed
+        TimeSpan Elapsed,
+        TimeSpan Host
     );
 
     private sealed class RecordingContext(
@@ -255,7 +312,7 @@ internal sealed class TestSelection
         public async Task<IReadOnlyList<TestUnit>> ListAsync(CancellationToken cancellationToken)
         {
             // Nothing is recorded into a directory of its own: what discovery reaches stays unattributed.
-            var tests = await RunHostAsync(
+            var (tests, _) = await RunHostAsync(
                     new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         [MutantSchemataBuilder.EnvironmentVariableName] = "0",
@@ -299,7 +356,7 @@ internal sealed class TestSelection
                 [MutantSchemataBuilder.TestMethodVariableName] = test.Method.Split('(', '`', '<')[0],
             };
             var start = Stopwatch.GetTimestamp();
-            var duration = await RunHostAsync(
+            var (duration, host) = await RunHostAsync(
                     environment,
                     async (session, token) =>
                     {
@@ -325,15 +382,15 @@ internal sealed class TestSelection
 
             return reached is null || outside is null
                     ? throw new IOException("the record of the reached mutants is incomplete")
-                : duration is { } ran ? new TestRecord(test, ran, reached, outside, elapsed)
+                : duration is { } ran ? new TestRecord(test, ran, reached, outside, elapsed, host)
                 : null;
         }
 
         /// <summary>
         /// Starts a host in a workspace of the recording, lets <paramref name="use" /> talk to it and requires
-        /// it to exit with code <c>0</c>.
+        /// it to exit with code <c>0</c>. The time returned is that of the host, without the workspace.
         /// </summary>
-        private async Task<T> RunHostAsync<T>(
+        private async Task<(T Result, TimeSpan Elapsed)> RunHostAsync<T>(
             Dictionary<string, string> environment,
             Func<TestServerSession, CancellationToken, Task<T>> use,
             CancellationToken cancellationToken
@@ -351,6 +408,8 @@ internal sealed class TestSelection
                 );
             }
 
+            var start = Stopwatch.GetTimestamp();
+
             try
             {
                 using var session = await TestServerSession
@@ -364,7 +423,7 @@ internal sealed class TestSelection
                 var result = await use(session, timeout.Token).ConfigureAwait(false);
 
                 return await session.ExitAsync(timeout.Token).ConfigureAwait(false)
-                    ? result
+                    ? (result, Stopwatch.GetElapsedTime(start))
                     : throw new IOException("a test host in server mode did not exit with code 0");
             }
             finally

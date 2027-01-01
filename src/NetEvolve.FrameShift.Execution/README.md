@@ -221,13 +221,14 @@ directory.
 ### Tests per mutant
 
 When the test output contains `Microsoft.Testing.Platform.dll`, `frameshift` finds out which tests reach each
-switched mutant and runs only those. This is on by default and cannot be turned off.
+switched mutant and runs only those, when finding that out pays. This is on by default and cannot be turned off.
 
 1. One test host in server mode (`--server`) lists the tests.
-2. Every test then runs once without an active mutant, on its own in a new test host process, so that static
+2. `frameshift` estimates whether recording pays, see [When nothing is recorded](#when-nothing-is-recorded).
+3. Every test then runs once without an active mutant, on its own in a new test host process, so that static
    initializers and lazy caches are recorded for every test that triggers them. This happens once per run and
    costs one test host start per test, shared between the workers.
-3. A mutant runs the tests reaching it one at a time, fastest first, in one host, and stops at the first
+4. A mutant runs the tests reaching it one at a time, fastest first, in one host, and stops at the first
    failure.
 
 A host is expected to name the tests of a method as the listing host did. When one does not, for example because a
@@ -262,6 +263,28 @@ test is not found again in a new test host and its rows cannot be run together, 
 method or has none of its rows, when a test does not pass on its own in server mode, when the record is incomplete,
 or when `--test-arg` passes anything but `--fail-fast`, `-stopOnFail`, `--stop-on-fail <value>` or
 `--maximum-failed-tests <value>`: server mode may ignore test filters.
+
+#### When nothing is recorded
+
+Recording starts one test host per test, which on a large suite with few mutants takes longer than it saves. To
+estimate that, two tests per worker, spread over the suite, are recorded first and thrown away. No test is
+recorded, and every switched mutant runs the full suite, when
+
+```text
+tests x recording host  >  switched mutants x full suite
+```
+
+All values are measured in the same run: the recording host is the mean time of the hosts of those sample tests,
+and the full suite is the run without an active mutant. The right side is the most a selection can save per
+mutant. The number of workers divides both sides alike. The output says when recording is skipped:
+
+```text
+Tests are not selected per mutant: recording 1552 test(s) is estimated to take 6208 s, more than the 1008 s it could save across 48 switched mutant(s) (recording host 8.00 s, full suite 42.00 s, 2 worker(s)). Every switched mutant runs the full suite.
+```
+
+The numbers in this line are an example. The estimate is rough: it ignores how much workers slow each other down
+and that a mutant run stops at the first failure. Because it is made of measured times, two runs of a project
+close to the limit can decide differently; the verdicts of both are those of the tests run.
 
 **This assumes tests that do not depend on each other.** A test that only fails because of state another test
 left behind, without executing the mutant itself, is not selected, and the mutant is reported as `Survived`.
