@@ -34,8 +34,8 @@ internal static class MutantSchemataBuilder
 
     /// <summary>
     /// The environment variable naming the method of the only test of a recording run. While it is set, a mutant
-    /// reached in a type initializer, without that method on the stack or through a task or another async method
-    /// is also recorded as reached outside the test.
+    /// reached in a type initializer, without that method on the stack, through a task, another async method or an
+    /// inline callback, or more often than its hits are checked is also recorded as reached outside the test.
     /// </summary>
     public const string TestMethodVariableName = "FRAMESHIFT_TEST_METHOD";
 
@@ -62,8 +62,12 @@ internal static class MutantSchemataBuilder
                     global::System.Environment.GetEnvironmentVariable("{{TestTypeVariableName}}");
                 private static readonly string TestMethod =
                     global::System.Environment.GetEnvironmentVariable("{{TestMethodVariableName}}");
-                private static readonly global::System.Collections.Generic.HashSet<long> Checked =
-                    new global::System.Collections.Generic.HashSet<long>();
+                // The hits of a mutant inside the test, and MaxChecked once it is recorded as reached outside.
+                private static readonly global::System.Collections.Generic.Dictionary<int, int> Checked =
+                    new global::System.Collections.Generic.Dictionary<int, int>();
+                // ponytail: a stack walk on every hit of a hot loop is too slow, so a mutant hit more often runs
+                // the full suite; tune if measured.
+                private const int MaxChecked = 1000;
                 private static readonly global::System.Collections.Generic.HashSet<int> Recorded =
                     new global::System.Collections.Generic.HashSet<int>();
                 private static readonly string RecordFile = Record == null
@@ -115,13 +119,22 @@ internal static class MutantSchemataBuilder
                             Recorded.Add(id);
                         }
 
-                        // Once per thread: a stack walk on every hit would be too slow.
-                        long key = ((long)global::System.Environment.CurrentManagedThreadId << 32) | (uint)id;
+                        // Every hit, as a later one may be outside the test although the first was not.
+                        int hits;
+                        Checked.TryGetValue(id, out hits);
 
-                        if (TestMethod != null && Checked.Add(key) && !InTest())
+                        if (TestMethod == null || hits > MaxChecked)
+                        {
+                            return;
+                        }
+
+                        if (hits == MaxChecked || !InTest())
                         {
                             Append(".outside", id);
+                            hits = MaxChecked;
                         }
+
+                        Checked[id] = hits + 1;
                     }
                 }
 
@@ -172,7 +185,8 @@ internal static class MutantSchemataBuilder
                         }
 
                         // Between the mutant and the test. Whether such work runs here or without the test on the
-                        // stack depends on timing: an await may not yield, a waiting thread may run a task itself.
+                        // stack depends on timing: an await may not yield, a waiting thread may run a task itself,
+                        // a token may already be cancelled when a callback is registered.
                         if (!found && RunsAsWork(type))
                         {
                             return false;
@@ -185,7 +199,18 @@ internal static class MutantSchemataBuilder
                 private static bool RunsAsWork(global::System.Type type)
                 {
                     return typeof(global::System.Threading.Tasks.Task).IsAssignableFrom(type)
-                        || typeof(global::System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(type);
+                        || typeof(global::System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(type)
+                        || typeof(global::System.Threading.SynchronizationContext).IsAssignableFrom(type)
+                        || IsCancellation(type);
+                }
+
+                // Also its nested types: the callback of Register(Action) is run by a lambda of the token.
+                private static bool IsCancellation(global::System.Type type)
+                {
+                    return type != null
+                        && (type == typeof(global::System.Threading.CancellationToken)
+                            || type == typeof(global::System.Threading.CancellationTokenSource)
+                            || IsCancellation(type.DeclaringType));
                 }
 
                 private static bool IsTestType(global::System.Type type)

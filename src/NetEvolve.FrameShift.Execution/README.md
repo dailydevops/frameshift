@@ -254,7 +254,13 @@ For some mutants the tests reaching them may not be all that can kill them, name
 - without the test method on the stack: in a fixture, a set up or tear down method, a test class
   constructor, a data source, on the thread pool, on a thread or task of its own, or in a child process,
 - in a task, or in an async method or lambda other than the test method, even before its first `await`. Whether
-  such code runs on the stack of the test or elsewhere can depend on how busy the machine is.
+  such code runs on the stack of the test or elsewhere can depend on how busy the machine is,
+- in a callback of a `CancellationToken` or run by a `SynchronizationContext`, which may run at once or later,
+- more than 1000 times by one test: only that many hits are checked, and each is checked, as a later one may be
+  outside the test although the first was not.
+
+A callback that a library or the code itself runs either at once or later, without any of the above, cannot be
+recognised. When it runs on the stack of the test while recording, it counts as reached inside the test.
 
 Whether a test waits for such work cannot be told. So the reaching tests run first, and only a failure among them
 counts: the mutant is `Killed`. Otherwise, a timeout included, the full suite runs as described above and decides.
