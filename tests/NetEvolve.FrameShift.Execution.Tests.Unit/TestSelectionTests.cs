@@ -124,8 +124,8 @@ public class TestSelectionTests
             _ = await Assert
                 .That(output.ToString())
                 .Contains(
-                    $"{Tests} test(s) recorded one at a time; 28 switched mutant(s) run only the "
-                        + "tests that reach them, 32 run those first and the full suite unless one fails, 12 run the full suite."
+                    $"{Tests} test(s) recorded one at a time; 26 switched mutant(s) run only the "
+                        + "tests that reach them, 34 run those first and the full suite unless one fails, 12 run the full suite."
                 );
             _ = await Assert.That(runs.Where(run => run.Expected != run.Actual)).IsEmpty();
             // One of eleven tests reaches the mutated member: exactly that one runs.
@@ -169,6 +169,7 @@ public class TestSelectionTests
     [Test]
     [Arguments("value * 10", "Static")] // In a type initializer.
     [Arguments("a + 11", "Continues")] // After an await of the production code.
+    [Arguments("false", "Continues")] // Before it: at runtime not told apart from after one that did not yield.
     [Arguments("a + 13", "Pools")] // On the thread pool.
     [Arguments("a + 7", "Threads")] // On a thread of its own.
     [Arguments("a + 15", "Ignores")] // In background work whose result no test looks at.
@@ -200,6 +201,40 @@ public class TestSelectionTests
             // The reaching test alone for a kill; it and then the whole suite otherwise.
             _ = await Assert.That(started.Length).IsEqualTo(result.Verdict == MutantVerdict.Killed ? 1 : 1 + Tests);
         }
+    }
+
+    // Work that may run inline or elsewhere, here forced inline: what a busy machine does now and then must not
+    // change what is selected.
+    [Test]
+    [Arguments("await System.Threading.Tasks.Task.CompletedTask; return a + 1;")] // The await does not yield.
+    [Arguments(
+        "var task = new System.Threading.Tasks.Task<int>(() => a + 1); task.RunSynchronously(); return await task;"
+    )] // A task run on the waiting thread.
+    [Arguments(
+        "return await System.Threading.Tasks.Task.CompletedTask.ContinueWith(_ => a + 1, "
+            + "System.Threading.CancellationToken.None, "
+            + "System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously, "
+            + "System.Threading.Tasks.TaskScheduler.Default);"
+    )] // A continuation of a completed task.
+    public async Task PrepareAsync_MutantReachedByWorkRunInline_KeepsTheFullSuite(string body)
+    {
+        var production =
+            "namespace Fixture; public static class Subject "
+            + $"{{ public static async System.Threading.Tasks.Task<int> F(int a) {{ {body} }} }}";
+        const string suite =
+            "namespace Fixture; public sealed class Suite "
+            + "{ public void Calls() { if (Subject.F(1).Result != 2) throw new System.Exception(); } "
+            + "public void Other() { } }";
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+
+        // "a + 1" has the only mutants reached by the work; none of them may rely on the reaching test alone.
+        _ = await Assert.That(output.ToString()).Contains("0 switched mutant(s) run only the tests that reach them, ");
+        _ = await Assert.That(output.ToString()).DoesNotContain(" 0 run those first");
     }
 
     [Test]
