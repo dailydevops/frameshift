@@ -51,6 +51,8 @@ internal static class MutationExecutionCli
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(output);
 
+        HostMemoryLimit.Apply(options);
+
         var runStart = Stopwatch.GetTimestamp();
         var (compilation, sourceTrees) = CreateCompilation(options);
         var baselineStart = Stopwatch.GetTimestamp();
@@ -289,6 +291,7 @@ internal static class MutationExecutionCli
             .WriteLineAsync(
                 $"Baseline failed: the test host {reason} without any mutation."
                     + Environment.NewLine
+                    + HostMemoryLimit.Hint
                     + runResult.StandardOutput
                     + runResult.StandardError
             )

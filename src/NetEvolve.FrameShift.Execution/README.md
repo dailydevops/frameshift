@@ -37,6 +37,8 @@ for real, against every generated mutant.
   silently skipped or counted as killed.
 - A configurable per-mutant timeout reports a hung test host as `Timed out` instead of blocking the
   run indefinitely.
+- Every test host has a [memory limit](#memory-limit-per-test-host), so a mutant that allocates without end does
+  not exhaust the machine.
 - Aggregates every mutant's verdict into a single mutation score, alongside the per-mutant
   breakdown that produced it.
 - An end-of-run report lists exactly what needs attention next - survived mutants (missing test
@@ -136,7 +138,7 @@ the test host against it. If that build does not compile, or the test host fails
 and no report are produced, and the exit code is `1`.
 
 ```text
-Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--mutate <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--mutate <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--max-host-memory-mb <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -157,6 +159,10 @@ Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <fi
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
+  --max-host-memory-mb The managed heap limit of every test host in MiB, the baseline included.
+                           Defaults to 75 % of the total memory divided by --workers, at least
+                           2048. 0 sets no limit. A DOTNET_GCHeapHardLimit or
+                           DOTNET_GCHeapHardLimitPercent already set is left as it is.
   --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
                            stop at the first failing test without one. A run whose unmutated
                            baseline runs no test ends without a score.
@@ -309,6 +315,28 @@ The baseline runs first and alone. Every mutant then gets
 unmutated sources. The effective value is printed before the first mutant. A fast suite therefore ends an
 endless loop after seconds, and `--timeout-seconds` can only lower the value, not raise it above the
 derived one.
+
+### Memory limit per test host
+
+A mutant that turns a loop into an endless one can allocate until its timeout. Every test host, the baseline
+included, therefore runs with a limit on its managed heap, set through `DOTNET_GCHeapHardLimit`. By default this
+is 75 % of the total memory (`GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`) divided by `--workers`, and at
+least 2 GiB. A host that reaches it gets an `OutOfMemoryException`, normally ends with a failure and the mutant is
+`Killed`; the run continues.
+
+`--max-host-memory-mb <n>` sets the limit in MiB, and `--max-host-memory-mb 0` sets none. A
+`DOTNET_GCHeapHardLimit` or `DOTNET_GCHeapHardLimitPercent` (also with the `COMPlus_` prefix) that is already set
+wins over both. The environment variable also wins over a `System.GC.HeapHardLimit` in the
+`runtimeconfig.json` of the test project. A suite that needs more than the limit fails its baseline; raise the
+limit then.
+
+What the limit does not do:
+
+- It covers the managed heap only, not native memory.
+- It is derived from the total memory, not the free one. A machine already short of memory can still run out, and
+  the floor of 2 GiB can be more than a small machine has for every worker.
+- A test that expects any exception, such as `Assert.Throws<Exception>`, or production code that catches
+  everything, can swallow the `OutOfMemoryException`. The mutant can then be reported as `Survived`.
 
 ### Test host arguments
 

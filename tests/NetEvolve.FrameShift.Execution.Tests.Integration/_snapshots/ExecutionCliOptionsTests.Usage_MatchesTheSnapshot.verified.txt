@@ -1,4 +1,4 @@
-﻿Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--mutate <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
+﻿Usage: frameshift --test-output <dir> --production-dll <file.dll> --test-dll <file.dll> --source <file.cs> [--source <file.cs> ...] [--mutate <file.cs> ...] [--timeout-seconds <seconds>] [--workers <n>] [--max-host-memory-mb <n>] [--test-arg <arg> ...] [--report-format <console|html|markdown|github-summary>] [--report-path <file>]
 
   --test-output         The build output directory of the test project (contains the test
                            assembly, the production assembly and every dependency of both).
@@ -19,6 +19,10 @@
   --workers            How many mutants are executed at the same time. Defaults to half the
                            processors, at least 1. Use 1 if the tests share ports, databases or
                            files with fixed paths.
+  --max-host-memory-mb The managed heap limit of every test host in MiB, the baseline included.
+                           Defaults to 75 % of the total memory divided by --workers, at least
+                           2048. 0 sets no limit. A DOTNET_GCHeapHardLimit or
+                           DOTNET_GCHeapHardLimitPercent already set is left as it is.
   --test-arg           An argument passed unchanged to every test host. Repeatable. Mutant runs
                            stop at the first failing test without one. A run whose unmutated
                            baseline runs no test ends without a score.
