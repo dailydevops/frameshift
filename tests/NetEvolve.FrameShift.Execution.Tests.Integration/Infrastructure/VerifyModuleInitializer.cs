@@ -45,7 +45,6 @@ internal static class VerifyModuleInitializer
 
     private static void ConfigureComparison()
     {
-        VerifierSettings.AutoVerify(includeBuildServer: false, throwException: true);
         VerifierSettings.SortJsonObjects();
         VerifierSettings.SortPropertiesAlphabetically();
     }

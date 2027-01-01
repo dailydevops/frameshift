@@ -26,6 +26,7 @@
   </ItemGroup>
   <ItemGroup Label="Shared test infrastructure">
     <Compile Include="..\NetEvolve.FrameShift.Execution.Tests.Unit\RuntimeReferences.cs" Link="RuntimeReferences.cs" />
+    <Compile Include="..\NetEvolve.FrameShift.Tests.Unit\Infrastructure\VerifyMismatchTests.cs" Link="Infrastructure\VerifyMismatchTests.cs" />
   </ItemGroup>
   <ItemGroup Label="Test categorisation">
     <AssemblyAttribute Include="NetEvolve.Extensions.TUnit.IntegrationTestAttribute" />

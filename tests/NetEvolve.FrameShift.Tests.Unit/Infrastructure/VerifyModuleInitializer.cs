@@ -217,12 +217,10 @@ internal static class VerifyModuleInitializer
         );
 
     /// <summary>
-    /// Turns a first run into a written snapshot and a failing test instead of a pending diff, and makes
-    /// the serialized shape of a snapshot independent of member and property order.
+    /// Makes the serialized shape of a snapshot independent of member and property order.
     /// </summary>
     private static void ConfigureComparison()
     {
-        VerifierSettings.AutoVerify(includeBuildServer: false, throwException: true);
         VerifierSettings.SortJsonObjects();
         VerifierSettings.SortPropertiesAlphabetically();
     }

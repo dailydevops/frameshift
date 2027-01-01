@@ -24,6 +24,9 @@
     <ProjectReference Include="../../src/NetEvolve.FrameShift/NetEvolve.FrameShift.Roslyn5_6.csproj" />
     <ProjectReference Include="../../src/NetEvolve.FrameShift.Execution/NetEvolve.FrameShift.Execution.csproj" />
   </ItemGroup>
+  <ItemGroup Label="Shared test infrastructure">
+    <Compile Include="..\NetEvolve.FrameShift.Tests.Unit\Infrastructure\VerifyMismatchTests.cs" Link="Infrastructure\VerifyMismatchTests.cs" />
+  </ItemGroup>
   <ItemGroup Label="Test categorisation">
     <AssemblyAttribute Include="NetEvolve.Extensions.TUnit.UnitTestAttribute" />
   </ItemGroup>
