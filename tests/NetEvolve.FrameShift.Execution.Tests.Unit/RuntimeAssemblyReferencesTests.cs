@@ -173,6 +173,77 @@ public class RuntimeAssemblyReferencesTests
     }
 
     [Test]
+    [Arguments("""{ "runtimeOptions": { "framework": { "name": "A" } } }""", "A")]
+    [Arguments("""{ "runtimeOptions": { "frameworks": [ { "name": "A" }, { "name": "B" } ] } }""", "A,B")]
+    [Arguments("""{ "runtimeOptions": {} }""", "")]
+    [Arguments("""{ "runtimeOptions": { "frameworks": 1 } }""", "")]
+    public async Task ReadFrameworkNames_ReadsEveryFramework(string content, string expected)
+    {
+        var path = Path.GetTempFileName();
+
+        try
+        {
+            await File.WriteAllTextAsync(path, content);
+
+            _ = await Assert
+                .That(string.Join(',', RuntimeAssemblyReferences.ReadFrameworkNames(path)))
+                .IsEqualTo(expected);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // The tool's own major version and another one: .NET 1 is installed nowhere.
+    [Test]
+    [Arguments("net10.0")]
+    [Arguments("netcoreapp1.0")]
+    public async Task Resolve_WithAnAdditionalFramework_ReferencesItToo(string tfm)
+    {
+        var references = ResolveFor(
+            $$"""
+            { "runtimeOptions": { "tfm": "{{tfm}}", "frameworks": [
+              { "name": "Microsoft.NETCore.App" }, { "name": "Microsoft.AspNetCore.App" } ] } }
+            """
+        );
+
+        var fileNames = references.Select(reference => Path.GetFileName(reference.Display)).ToList();
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert.That(fileNames).Contains("System.Private.CoreLib.dll");
+            _ = await Assert.That(fileNames).Contains("Microsoft.AspNetCore.Http.Abstractions.dll");
+            _ = await Assert.That(fileNames.Distinct().Count()).IsEqualTo(fileNames.Count);
+        }
+    }
+
+    [Test]
+    public async Task Resolve_WithAFrameworkThatIsNotInstalled_SaysSo() =>
+        _ = await Assert
+            .That(() =>
+                ResolveFor("""{ "runtimeOptions": { "tfm": "net10.0", "framework": { "name": "Unknown.App" } } }""")
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("no Unknown.App 10 or newer", StringComparison.Ordinal);
+
+    private static ImmutableArray<MetadataReference> ResolveFor(string runtimeConfig)
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-references-").FullName;
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "Tests.runtimeconfig.json"), runtimeConfig);
+
+            return RuntimeAssemblyReferences.Resolve(Path.Combine(directory, "Tests.dll"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task ReadTargetMajor_WithoutAFile_ReturnsNull() =>
         _ = await Assert
             .That(RuntimeAssemblyReferences.ReadTargetMajor(Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}")))

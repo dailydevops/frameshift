@@ -5,6 +5,7 @@ using NetEvolve.FrameShift.Execution;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
+using TUnit.Core.Enums;
 
 /// <summary>
 /// Drives the execution CLI against a real, SDK-built project pair - not a hand-emitted fixture - because
@@ -39,6 +40,17 @@ public partial class MutationExecutionCliRealProjectTests
         var calculator = new Fixture.Calculator();
 
         return calculator.Add(2, 3) == 5 ? 0 : 1;
+        """;
+
+    private const string AspNetCoreSource = """
+        namespace Fixture;
+
+        using Microsoft.AspNetCore.Http;
+
+        public sealed class Calculator
+        {
+            public int Add(int left, int right) => StatusCodes.Status200OK - 200 + left + right;
+        }
         """;
 
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(2);
@@ -96,9 +108,127 @@ public partial class MutationExecutionCliRealProjectTests
         }
     }
 
+    // The test project gets Microsoft.AspNetCore.App from its reference to the production project.
+    [Test]
+    [Arguments("net8.0")]
+    [Arguments("net10.0")]
+    public async Task RunAsync_ProductionUsingAspNetCore_PassesTheBaseline(string targetFramework)
+    {
+        var projectDirectory = Directory.CreateTempSubdirectory("frameshift-cli-real-project-").FullName;
+
+        try
+        {
+            var (productionSourcePath, testOutputDirectory) = await CreateAndBuildProjectAsync(
+                    projectDirectory,
+                    targetFramework,
+                    AspNetCoreSource,
+                    """<ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>"""
+                )
+                .ConfigureAwait(false);
+            _ = ExecutionCliOptions.TryParse(
+                [
+                    "--test-output",
+                    testOutputDirectory,
+                    "--production-dll",
+                    "Production.dll",
+                    "--test-dll",
+                    "TestHost.dll",
+                    "--source",
+                    productionSourcePath,
+                ],
+                out var options,
+                out _
+            );
+            using var output = new StringWriter();
+
+            var score = await MutationExecutionCli.RunAsync(options!, output).ConfigureAwait(false);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(output.ToString()).DoesNotContain("Baseline failed");
+                _ = await Assert.That(score?.BuildFailed).IsEqualTo(0);
+                _ = await Assert.That(score?.Killed ?? 0).IsGreaterThan(0);
+                // The survivor is "200 % 200", which is 0 just as "200 - 200".
+                _ = await Assert.That(score?.Survived).IsEqualTo(1);
+            }
+        }
+        finally
+        {
+            Directory.Delete(projectDirectory, recursive: true);
+        }
+    }
+
+    // The runtime reports its own location with the links resolved, the trusted platform assemblies keep them.
+    [Test]
+    [ExcludeOn(OS.Windows)] // Creating a symbolic link needs a privilege there.
+    public async Task RunAsync_WithASymlinkedRuntimeDirectory_PassesTheBaseline()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-cli-symlink-").FullName;
+
+        try
+        {
+            var (productionSourcePath, testOutputDirectory) = await CreateAndBuildProjectAsync(directory)
+                .ConfigureAwait(false);
+            var root = CreateDotnetRootWithLinkedRuntime(Path.Combine(directory, "dotnet"));
+            var startInfo = new ProcessStartInfo(
+                Path.Combine(root, "dotnet"),
+                [
+                    typeof(MutationExecutionCli).Assembly.Location,
+                    "--test-output",
+                    testOutputDirectory,
+                    "--production-dll",
+                    "Production.dll",
+                    "--test-dll",
+                    "TestHost.dll",
+                    "--source",
+                    productionSourcePath,
+                ]
+            )
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            startInfo.Environment["DOTNET_ROOT"] = root;
+            startInfo.Environment["PATH"] = root + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+
+            using var process = Process.Start(startInfo)!;
+            var error = process.StandardError.ReadToEndAsync();
+            var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+            await process.WaitForExitAsync().ConfigureAwait(false);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(output + await error).DoesNotContain("Baseline failed");
+                _ = await Assert.That(output).Contains("Mutation score:");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // The muxer is copied, as a linked one would find the installation it points to.
+    private static string CreateDotnetRootWithLinkedRuntime(string root)
+    {
+        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        var installation = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."));
+        var frameworks = Path.Combine(root, "shared", "Microsoft.NETCore.App");
+
+        _ = Directory.CreateDirectory(frameworks);
+        File.Copy(Path.Combine(installation, "dotnet"), Path.Combine(root, "dotnet"));
+        _ = Directory.CreateSymbolicLink(Path.Combine(root, "host"), Path.Combine(installation, "host"));
+        _ = Directory.CreateSymbolicLink(Path.Combine(frameworks, Path.GetFileName(runtime)), runtime);
+
+        return root;
+    }
+
     private static async Task<(string ProductionSourcePath, string TestOutputDirectory)> CreateAndBuildProjectAsync(
         string projectDirectory,
-        string targetFramework = "net10.0"
+        string targetFramework = "net10.0",
+        string productionSource = ProductionSource,
+        string productionItems = ""
     )
     {
         var productionDirectory = Path.Combine(projectDirectory, "Production");
@@ -107,7 +237,7 @@ public partial class MutationExecutionCliRealProjectTests
         _ = Directory.CreateDirectory(testHostDirectory);
 
         var productionSourcePath = Path.Combine(productionDirectory, "Calculator.cs");
-        await File.WriteAllTextAsync(productionSourcePath, ProductionSource).ConfigureAwait(false);
+        await File.WriteAllTextAsync(productionSourcePath, productionSource).ConfigureAwait(false);
         await File.WriteAllTextAsync(
                 Path.Combine(productionDirectory, "Production.csproj"),
                 $"""
@@ -115,6 +245,7 @@ public partial class MutationExecutionCliRealProjectTests
                   <PropertyGroup>
                     <TargetFramework>{targetFramework}</TargetFramework>
                   </PropertyGroup>
+                  {productionItems}
                 </Project>
                 """
             )

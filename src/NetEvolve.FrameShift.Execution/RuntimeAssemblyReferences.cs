@@ -2,12 +2,13 @@ namespace NetEvolve.FrameShift.Execution;
 
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Reflection;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 
 /// <summary>
-/// The base class library references the CLI's own compilation needs, on top of whatever is already
+/// The shared framework references the CLI's own compilation needs, on top of whatever is already
 /// sitting in a test project's build output directory.
 /// </summary>
 /// <remarks>
@@ -20,7 +21,6 @@ using Microsoft.CodeAnalysis;
 /// </remarks>
 internal static class RuntimeAssemblyReferences
 {
-    private const string TrustedPlatformAssembliesKey = "TRUSTED_PLATFORM_ASSEMBLIES";
     private const string AssemblyExtension = ".dll";
     private const string FrameworkName = "Microsoft.NETCore.App";
 
@@ -34,55 +34,117 @@ internal static class RuntimeAssemblyReferences
     public static ImmutableArray<MetadataReference> Shared => _shared.Value;
 
     /// <summary>
-    /// Returns the shared framework assemblies a mutant of the test project is compiled against.
+    /// Returns the shared framework assemblies a mutant of the test project is compiled against: those of
+    /// <c>Microsoft.NETCore.App</c> and of every other framework its <c>*.runtimeconfig.json</c> names.
     /// </summary>
     /// <param name="testAssemblyPath">The path of the test assembly, next to its <c>*.runtimeconfig.json</c>.</param>
     /// <returns>
-    /// <see cref="Shared" /> when the test project targets the runtime of this process or names none, otherwise
-    /// the assemblies of the installed runtime <see cref="SelectRuntimeDirectory" /> picks.
+    /// <see cref="Shared" /> for <c>Microsoft.NETCore.App</c> when the test project targets the runtime of this
+    /// process or names none, otherwise the assemblies of the installed runtime
+    /// <see cref="SelectRuntimeDirectory" /> picks.
     /// </returns>
-    /// <exception cref="InvalidOperationException">No installed runtime can run the test project.</exception>
+    /// <exception cref="InvalidOperationException">No installed framework can run the test project.</exception>
     public static ImmutableArray<MetadataReference> Resolve(string testAssemblyPath)
     {
-        var target = ReadTargetMajor(Path.ChangeExtension(testAssemblyPath, ".runtimeconfig.json"));
+        var runtimeConfigPath = Path.ChangeExtension(testAssemblyPath, ".runtimeconfig.json");
+        var major = ReadTargetMajor(runtimeConfigPath) ?? Environment.Version.Major;
+        var additional = ReadFrameworkNames(runtimeConfigPath).Where(name => name != FrameworkName).ToImmutableArray();
 
-        if (target is not { } major || major == Environment.Version.Major)
+        if (major == Environment.Version.Major && additional.IsEmpty)
         {
             return Shared;
         }
 
-        var directory = SelectRuntimeDirectory(ListRuntimes(), major)
-            ?? throw new InvalidOperationException(
-                $"The test project targets .NET {major}, but 'dotnet --list-runtimes' shows no "
-                    + $"{FrameworkName} {major} or newer to compile the mutants against."
+        var runtimes = ListRuntimes();
+        ImmutableArray<MetadataReference> Installed(string name) =>
+            FromDirectory(
+                SelectRuntimeDirectory(runtimes, major, name)
+                    ?? throw new InvalidOperationException(
+                        $"The test project targets .NET {major}, but 'dotnet --list-runtimes' shows no "
+                            + $"{name} {major} or newer to compile the mutants against."
+                    )
             );
 
-        return FromDirectory(directory);
+        return additional.Aggregate(
+            major == Environment.Version.Major ? Shared : Installed(FrameworkName),
+            (references, name) => Merge(references, Installed(name).Select(reference => reference.Display!))
+        );
+    }
+
+    /// <summary>
+    /// Adds <paramref name="paths" /> to <paramref name="references" />. A same-named file replaces a reference
+    /// only with a higher version, as in the test host.
+    /// </summary>
+    internal static ImmutableArray<MetadataReference> Merge(
+        ImmutableArray<MetadataReference> references,
+        IEnumerable<string> paths
+    )
+    {
+        var byName = references.ToDictionary(
+            reference => Path.GetFileName(reference.Display!),
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        foreach (var path in paths)
+        {
+            var fileName = Path.GetFileName(path);
+
+            if (!byName.TryGetValue(fileName, out var existing) || IsNewer(path, existing.Display!))
+            {
+                byName[fileName] = MetadataReference.CreateFromFile(path);
+            }
+        }
+
+        return [.. byName.Values];
     }
 
     /// <summary>
     /// Returns the major version of <c>runtimeOptions.tfm</c>, or <see langword="null" /> without a readable one.
     /// </summary>
-    internal static int? ReadTargetMajor(string runtimeConfigPath)
+    internal static int? ReadTargetMajor(string runtimeConfigPath) =>
+        ReadRuntimeOptions<int?>(runtimeConfigPath, options =>
+        {
+            var version = options.GetProperty("tfm").GetString()?.TrimStart("netcoreapp".ToCharArray());
+
+            return Version.TryParse(version, out var parsed) ? parsed.Major : null;
+        });
+
+    /// <summary>
+    /// Returns the names in <c>runtimeOptions.framework</c> and <c>runtimeOptions.frameworks</c>.
+    /// </summary>
+    internal static ImmutableArray<string> ReadFrameworkNames(string runtimeConfigPath) =>
+        ReadRuntimeOptions<ImmutableArray<string>?>(runtimeConfigPath, options =>
+        {
+            var frameworks = options.TryGetProperty("frameworks", out var several)
+                ? several.EnumerateArray().ToList()
+                : [];
+
+            if (options.TryGetProperty("framework", out var single))
+            {
+                frameworks.Add(single);
+            }
+
+            return [.. frameworks.Select(framework => framework.GetProperty("name").GetString()!)];
+        }) ?? [];
+
+    private static T? ReadRuntimeOptions<T>(string runtimeConfigPath, Func<JsonElement, T> read)
     {
         if (!File.Exists(runtimeConfigPath))
         {
-            return null;
+            return default;
         }
 
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(runtimeConfigPath));
-            var tfm = document.RootElement.GetProperty("runtimeOptions").GetProperty("tfm").GetString();
-            var version = tfm?.TrimStart("netcoreapp".ToCharArray());
 
-            return Version.TryParse(version, out var parsed) ? parsed.Major : null;
+            return read(document.RootElement.GetProperty("runtimeOptions"));
         }
         catch (Exception exception)
             when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             // The test host cannot read it either, which the baseline run reports.
-            return null;
+            return default;
         }
     }
 
@@ -92,12 +154,13 @@ internal static class RuntimeAssemblyReferences
     /// </summary>
     /// <param name="listRuntimes">The output of <c>dotnet --list-runtimes</c>.</param>
     /// <param name="major">The major version the test project targets.</param>
-    internal static string? SelectRuntimeDirectory(string listRuntimes, int major)
+    /// <param name="name">The name of the shared framework.</param>
+    internal static string? SelectRuntimeDirectory(string listRuntimes, int major, string name = FrameworkName)
     {
         var candidates =
             from line in listRuntimes.Split('\n', StringSplitOptions.TrimEntries)
             let parts = line.Split(' ', 3)
-            where parts.Length == 3 && parts[0] == FrameworkName
+            where parts.Length == 3 && parts[0] == name
             let version = Version.TryParse(parts[1].Split('-')[0], out var parsed) ? parsed : null
             where version is not null && version.Major >= major
             orderby version.Major, version descending
@@ -117,6 +180,9 @@ internal static class RuntimeAssemblyReferences
                 .Where(IsManaged)
                 .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)),
         ];
+
+    private static bool IsNewer(string path, string other) =>
+        AssemblyName.GetAssemblyName(path).Version > AssemblyName.GetAssemblyName(other).Version;
 
     private static bool IsManaged(string path)
     {
@@ -142,37 +208,8 @@ internal static class RuntimeAssemblyReferences
         return output;
     }
 
-    private static ImmutableArray<MetadataReference> CreateShared()
-    {
-        var runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location);
-
-        var frameworkPaths = GetTrustedPlatformAssemblies()
-            .Where(path =>
-                string.Equals(Path.GetDirectoryName(path), runtimeDirectory, StringComparison.OrdinalIgnoreCase)
-            )
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        return [.. frameworkPaths.Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))];
-    }
-
-    private static ImmutableArray<string> GetTrustedPlatformAssemblies()
-    {
-        // Plain assigned local instead of a negated pattern variable: Stryker mutates the guard, and a
-        // pattern variable left unassigned afterwards fails to compile (CS0165), which discards the method.
-        var value = AppContext.GetData(TrustedPlatformAssembliesKey) as string;
-        if (string.IsNullOrEmpty(value))
-        {
-            throw new InvalidOperationException(
-                $"The current process does not publish '{TrustedPlatformAssembliesKey}', "
-                    + "so no shared framework references can be resolved."
-            );
-        }
-
-        return
-        [
-            .. value
-                .Split(Path.PathSeparator)
-                .Where(path => path.EndsWith(AssemblyExtension, StringComparison.OrdinalIgnoreCase)),
-        ];
-    }
+    // The directory as the core library reports it, with symbolic links resolved. The trusted platform
+    // assemblies keep them, so matching their paths against it would find the core library alone.
+    private static ImmutableArray<MetadataReference> CreateShared() =>
+        FromDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
 }
