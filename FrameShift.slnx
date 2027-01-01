@@ -27,6 +27,7 @@
     <Project Path="src/NetEvolve.FrameShift/NetEvolve.FrameShift.Roslyn4_14.csproj" />
     <Project Path="src/NetEvolve.FrameShift/NetEvolve.FrameShift.Roslyn5_6.csproj" />
     <Project Path="src/NetEvolve.FrameShift.Execution/NetEvolve.FrameShift.Execution.csproj" />
+    <Project Path="src/NetEvolve.FrameShift.Execution.Hook/NetEvolve.FrameShift.Execution.Hook.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NetEvolve.FrameShift.Execution.Tests.Integration/NetEvolve.FrameShift.Execution.Tests.Integration.csproj" />
