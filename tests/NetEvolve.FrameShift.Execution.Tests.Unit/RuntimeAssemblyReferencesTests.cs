@@ -74,6 +74,7 @@ public class RuntimeAssemblyReferencesTests
 
     private const string Runtimes = """
         Microsoft.AspNetCore.App 8.0.20 [/dotnet/shared/Microsoft.AspNetCore.App]
+        Microsoft.NETCore.App unknown [/dotnet/shared/Microsoft.NETCore.App]
         Microsoft.NETCore.App 8.0.4 [/dotnet/shared/Microsoft.NETCore.App]
         Microsoft.NETCore.App 8.0.20 [/dotnet/shared/Microsoft.NETCore.App]
         Microsoft.NETCore.App 10.0.1 [/program files/dotnet/shared/Microsoft.NETCore.App]
@@ -101,6 +102,8 @@ public class RuntimeAssemblyReferencesTests
     [Arguments("""{ "runtimeOptions": { "tfm": "net8.0" } }""", 8)]
     [Arguments("""{ "runtimeOptions": { "tfm": "netcoreapp3.1" } }""", 3)]
     [Arguments("""{ "runtimeOptions": {} }""", null)]
+    [Arguments("""{ "runtimeOptions": { "tfm": null } }""", null)]
+    [Arguments("""{ "runtimeOptions": { "tfm": "unknown" } }""", null)]
     [Arguments("""{ "runtimeOptions": { "tfm": 8 } }""", null)]
     [Arguments("[]", null)]
     [Arguments("not json", null)]
@@ -162,6 +165,85 @@ public class RuntimeAssemblyReferencesTests
                 .That(() => RuntimeAssemblyReferences.Resolve(Path.Combine(directory, "Tests.dll")))
                 .Throws<InvalidOperationException>()
                 .WithMessageContaining("targets .NET 99", StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task ReadTargetMajor_WithoutAFile_ReturnsNull() =>
+        _ = await Assert
+            .That(RuntimeAssemblyReferences.ReadTargetMajor(Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}")))
+            .IsNull();
+
+    // .NET 1 is installed nowhere, so the next higher installed major is taken.
+    [Test]
+    public async Task Resolve_ForAnotherMajor_ReferencesAnInstalledRuntime()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-references-").FullName;
+
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(directory, "Tests.runtimeconfig.json"),
+                """{ "runtimeOptions": { "tfm": "netcoreapp1.0" } }"""
+            );
+
+            var references = RuntimeAssemblyReferences.Resolve(Path.Combine(directory, "Tests.dll"));
+
+            _ = await Assert
+                .That(references.Select(reference => Path.GetFileName(reference.Display)))
+                .Contains("System.Private.CoreLib.dll");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task RunAsync_WithoutARuntimeForTheTargetFramework_FailsTheBaseline()
+    {
+        var directory = Directory.CreateTempSubdirectory("frameshift-references-").FullName;
+
+        try
+        {
+            var assembly = typeof(RuntimeAssemblyReferencesTests).Assembly.Location;
+            File.Copy(assembly, Path.Combine(directory, "Production.dll"));
+            File.Copy(assembly, Path.Combine(directory, "Tests.dll"));
+            var source = Path.Combine(directory, "Production.cs");
+            await File.WriteAllTextAsync(source, "public static class Production;");
+            await File.WriteAllTextAsync(
+                Path.Combine(directory, "Tests.runtimeconfig.json"),
+                """{ "runtimeOptions": { "tfm": "net99.0" } }"""
+            );
+            _ = ExecutionCliOptions.TryParse(
+                [
+                    "--test-output",
+                    directory,
+                    "--production-dll",
+                    "Production.dll",
+                    "--test-dll",
+                    "Tests.dll",
+                    "--source",
+                    source,
+                ],
+                out var options,
+                out _
+            );
+            using var output = new StringWriter();
+
+            var score = await MutationExecutionCli.RunAsync(options!, output);
+
+            using (Assert.Multiple())
+            {
+                _ = await Assert.That(score).IsNull();
+                _ = await Assert
+                    .That(output.ToString())
+                    .StartsWith("Baseline failed: The test project targets .NET 99");
+            }
         }
         finally
         {
