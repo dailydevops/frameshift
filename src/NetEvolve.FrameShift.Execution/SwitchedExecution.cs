@@ -145,10 +145,13 @@ internal sealed class SwitchedExecution : IDisposable
 
         var failure = schemata.AssemblyBytes is null ? "the switched assembly does not compile" : null;
         HashSet<int>? reached = null;
+        var suite = TimeSpan.Zero;
 
         if (failure is null && schemata.Included.Any(mutant => !_equivalent.ContainsKey(mutant.Mutation)))
         {
+            var checkStart = Stopwatch.GetTimestamp();
             failure = await CheckAsync(schemata.AssemblyBytes!, _options, cancellationToken).ConfigureAwait(false);
+            suite = Stopwatch.GetElapsedTime(checkStart);
             reached = recording.Read();
         }
 
@@ -166,7 +169,7 @@ internal sealed class SwitchedExecution : IDisposable
 
         if (failure is null)
         {
-            await SelectTestsAsync(recording, reached, output, cancellationToken).ConfigureAwait(false);
+            await SelectTestsAsync(recording, reached, suite, output, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -363,6 +366,7 @@ internal sealed class SwitchedExecution : IDisposable
     private async Task SelectTestsAsync(
         ExecutionRecording recording,
         HashSet<int>? reached,
+        TimeSpan suite,
         TextWriter output,
         CancellationToken cancellationToken
     )
@@ -373,7 +377,7 @@ internal sealed class SwitchedExecution : IDisposable
         }
 
         var (selection, message) = await TestSelection
-            .RecordAsync(_options, _assemblyBytes!, recording, reached, [.. _ids.Values], cancellationToken)
+            .RecordAsync(_options, _assemblyBytes!, recording, reached, [.. _ids.Values], suite, cancellationToken)
             .ConfigureAwait(false);
         _selection = selection;
         await output.WriteLineAsync(message).ConfigureAwait(false);

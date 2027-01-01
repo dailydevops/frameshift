@@ -582,6 +582,119 @@ public class TestSelectionTests
         _ = await Assert.That(output.ToString()).IsEmpty();
     }
 
+    [Test]
+    [Arguments(10, 1, 4, 3, true)] // 10 s of recording against 12 s of suite runs saved.
+    [Arguments(10, 2, 4, 3, false)] // 20 s against 12 s.
+    [Arguments(10, 1, 10, 1, true)] // Equal: recording does not exceed the saving.
+    [Arguments(10, 1, 9, 1, false)]
+    public async Task IsRecordingWorthwhile_ComparesTheRecordingWithTheSaving(
+        int tests,
+        int recordingHostSeconds,
+        int mutants,
+        int suiteSeconds,
+        bool expected
+    ) =>
+        _ = await Assert
+            .That(
+                TestSelection.IsRecordingWorthwhile(
+                    tests,
+                    TimeSpan.FromSeconds(recordingHostSeconds),
+                    mutants,
+                    TimeSpan.FromSeconds(suiteSeconds)
+                )
+            )
+            .IsEqualTo(expected);
+
+    [Test]
+    public async Task PrepareAsync_WhenRecordingCostsMoreThanItSaves_RunsTheFullSuiteWithTheSameVerdicts()
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        var others = string.Concat(Enumerable.Range(0, 30).Select(i => $"public void Other{i}() {{ }} "));
+        var suite =
+            "namespace Fixture; public sealed class Suite "
+            + "{ public void Weak() { if (Subject.F(2) <= 0) throw new System.Exception(); } "
+            + others
+            + "}";
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var switchedOff = await ExecuteAllAsync(fixture, "--test-arg", "--no-progress").ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        options.SkipUnprofitableRecording = true;
+        using var output = new StringWriter();
+        var hosts = fixture.CountHosts();
+        _ = fixture.TakeStartedTests();
+
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+
+        using (Assert.Multiple())
+        {
+            _ = await Assert
+                .That(output.ToString())
+                .Contains("Tests are not selected per mutant: recording 31 test(s) is estimated to take");
+            _ = await Assert.That(output.ToString()).Contains("Every switched mutant runs the full suite.");
+            // The run without a mutant, the listing and two sample tests per worker: nothing else is recorded.
+            var sample = Math.Min(31, 2 * options.Workers);
+            _ = await Assert.That(fixture.CountHosts() - hosts).IsEqualTo(2 + sample);
+            _ = await Assert.That(fixture.TakeStartedTests().Length).IsEqualTo(31 + sample);
+        }
+
+        var verdicts = new List<MutantVerdict>();
+
+        foreach (var (mutation, tree) in fixture.Mutations)
+        {
+            _ = fixture.TakeStartedTests();
+            verdicts.Add((await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false)).Verdict);
+            _ = await Assert.That(fixture.TakeStartedTests().Length).IsEqualTo(31);
+        }
+
+        _ = await Assert.That(verdicts).IsEquivalentTo(switchedOff);
+        _ = await Assert.That(verdicts).Contains(MutantVerdict.Survived);
+        _ = await Assert.That(verdicts).Contains(MutantVerdict.Killed);
+    }
+
+    [Test]
+    public async Task PrepareAsync_WhenRecordingSavesMoreThanItCosts_RecordsTheTests()
+    {
+        const string production =
+            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
+        const string suite =
+            "namespace Fixture; public sealed class Suite "
+            + "{ public void Fast() { if (Subject.F(1) != 2) throw new System.Exception(); } "
+            + "public void Slow() => System.Threading.Thread.Sleep(10_000); }";
+        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        options.SkipUnprofitableRecording = true;
+        using var output = new StringWriter();
+
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+
+        _ = await Assert.That(output.ToString()).Contains("2 test(s) recorded one at a time;");
+    }
+
+    private static async Task<List<MutantVerdict>> ExecuteAllAsync(
+        PlatformHostFixture fixture,
+        params string[] extraArgs
+    )
+    {
+        var options = fixture.ParseOptions(extraArgs);
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        var verdicts = new List<MutantVerdict>();
+
+        foreach (var (mutation, tree) in fixture.Mutations)
+        {
+            verdicts.Add((await execution.ExecuteAsync(mutation, tree).ConfigureAwait(false)).Verdict);
+        }
+
+        return verdicts;
+    }
+
     private static async Task AssertRunsAsync(List<Run> runs, string original, string[] tests)
     {
         var started = runs.Where(run => Is(run, original))

@@ -197,8 +197,16 @@ internal sealed class PlatformHostFixture : IDisposable
             out var options,
             out var error
         )
-            ? options
+            // The fixtures are too small for recording to pay, which most tests are about.
+            ? Recording(options)
             : throw new InvalidOperationException($"Fixture options failed to parse: {error}");
+
+    private static ExecutionCliOptions Recording(ExecutionCliOptions options)
+    {
+        options.SkipUnprofitableRecording = false;
+
+        return options;
+    }
 
     /// <summary>
     /// Returns the tests started since the last call, host by host in the order they wrote, each in the order it
