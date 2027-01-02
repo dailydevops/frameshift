@@ -361,33 +361,89 @@ public class TestSelectionTests
         }
     }
 
+    // Second only passes after First, in the same process. Only it looks at the value of Weak.
+    private const string DependentProduction = """
+        namespace Fixture;
+
+        public static class Subject
+        {
+            public static int F(int a) => a + 1;
+
+            public static int Weak(int a) => a - 1;
+
+            public static int Dependent(int a) => a + 3;
+        }
+        """;
+
+    private const string DependentSuite = """
+        namespace Fixture;
+
+        using System;
+
+        public sealed class Suite
+        {
+            private static bool _first;
+
+            public void First() { _first = true; Check(Subject.F(1) == 2 && Subject.Weak(9) > 0); }
+
+            public void Second() => Check(_first && Subject.Weak(9) == 8 && Subject.Dependent(1) == 4);
+
+            public void Other() { }
+
+            private static void Check(bool condition) { if (!condition) throw new Exception("failed"); }
+        }
+        """;
+
     [Test]
-    [Arguments("the test 'Second' does not pass on its own in server mode")]
-    [Arguments("the test argument '--no-progress' might change which tests run", "--test-arg", "--no-progress")]
-    public async Task PrepareAsync_WhenTestsCannotBeSelected_SaysWhyAndRunsTheFullSuite(
-        string reason,
-        params string[] extraArgs
-    )
+    public async Task ExecuteAsync_TestFailingOnItsOwn_IsNeverSelectedAndNoMutantSurvivesWithoutTheFullSuite()
     {
-        const string production =
-            "namespace Fixture; public static class Subject { public static int F(int a) => a + 1; }";
-        // Second only passes after First, in the same process.
-        const string suite = """
-            namespace Fixture;
+        using var fixture = await PlatformHostFixture
+            .CreateAsync(DependentProduction, DependentSuite)
+            .ConfigureAwait(false);
+        var options = fixture.ParseOptions();
+        using var output = new StringWriter();
+        using var execution = await SwitchedExecution
+            .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
+            .ConfigureAwait(false);
+        _ = fixture.TakeStartedTests();
 
-            using System;
+        var runs = await CompareAsync(fixture, execution).ConfigureAwait(false);
 
-            public sealed class Suite
-            {
-                private static bool _first;
+        using (Assert.Multiple())
+        {
+            _ = await Assert
+                .That(output.ToString())
+                .Contains("3 test(s) recorded one at a time; 0 switched mutant(s) run only");
+            _ = await Assert
+                .That(output.ToString())
+                .Contains("1 test(s) do not pass on their own in server mode, for example 'Second'");
+            _ = await Assert.That(runs.Where(run => run.Expected != run.Actual)).IsEmpty();
 
-                public void First() { _first = true; if (Subject.F(1) != 2) throw new Exception(); }
+            // Killed by a reaching test: it alone runs.
+            _ = await Assert.That(Runs(runs, "a + 1", MutantVerdict.Killed)).Contains("First");
+            // Killed by the failing test only: the reaching test, then the full suite.
+            _ = await Assert.That(Runs(runs, "a - 1", MutantVerdict.Killed)).Contains("First,First,Second,Other");
+            // Reached by the failing test only: the full suite.
+            _ = await Assert.That(Runs(runs, "a + 3", MutantVerdict.Killed)).Contains("First,Second,Other");
+            // A survivor is always decided by the full suite.
+            _ = await Assert
+                .That(
+                    runs.Where(run =>
+                        run.Actual == MutantVerdict.Survived
+                        && !run.Started.EndsWith("First,Second,Other", StringComparison.Ordinal)
+                    )
+                )
+                .IsEmpty();
+        }
+    }
 
-                public void Second() { if (!_first) throw new Exception(); }
-            }
-            """;
-        using var fixture = await PlatformHostFixture.CreateAsync(production, suite).ConfigureAwait(false);
-        var options = fixture.ParseOptions(extraArgs);
+    [Test]
+    public async Task PrepareAsync_WhenTestsCannotBeSelected_SaysWhyAndRunsTheFullSuite()
+    {
+        using var fixture = await PlatformHostFixture
+            .CreateAsync(DependentProduction, DependentSuite)
+            .ConfigureAwait(false);
+        var options = fixture.ParseOptions("--test-arg", "--no-progress");
         using var output = new StringWriter();
         using var execution = await SwitchedExecution
             .PrepareAsync(fixture.Compilation, fixture.Mutations, options, options.Timeout, output, new PhaseTimings())
@@ -401,9 +457,12 @@ public class TestSelectionTests
         {
             _ = await Assert
                 .That(output.ToString())
-                .Contains($"Tests are not selected per mutant: {reason}. Every switched mutant runs the full suite.");
+                .Contains(
+                    "Tests are not selected per mutant: the test argument '--no-progress' might change which tests "
+                        + "run. Every switched mutant runs the full suite."
+                );
             _ = await Assert.That(result.Verdict).IsEqualTo(MutantVerdict.Killed);
-            _ = await Assert.That(fixture.TakeStartedTests()).IsEquivalentTo(["First", "Second"]);
+            _ = await Assert.That(fixture.TakeStartedTests()).IsEquivalentTo(["First", "Second", "Other"]);
         }
     }
 

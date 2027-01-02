@@ -248,6 +248,11 @@ a method selected row by row leaves the mutant to the full suite.
 7 test(s) recorded one at a time; 29 switched mutant(s) run only the tests that reach them, 6 run those first and the full suite unless one fails, 10 run the full suite.
 ```
 
+A test that does not pass on its own in server mode, although the full suite passes, is never selected, and the
+output names one. What it reaches and what it kills cannot be told, so as long as there is such a test, no mutant
+survives its selected tests: a selected test failing kills it, and the full suite decides everything else, as
+below. A killed mutant still runs only tests that reach it, a survived one runs them and then the full suite.
+
 For some mutants the tests reaching them may not be all that can kill them, namely when a mutant is reached
 
 - in a static initializer,
@@ -274,7 +279,7 @@ included, and is never longer.
 
 No test is selected, and the output says why, when the test project does not use Microsoft.Testing.Platform, when a
 test is not found again in a new test host and its rows cannot be run together, because the host does not name its
-method or has none of its rows, when a test does not pass on its own in server mode, when the record is incomplete,
+method or has none of its rows, when the record is incomplete,
 or when `--test-arg` passes anything but `--fail-fast`, `-stopOnFail`, `--stop-on-fail <value>` or
 `--maximum-failed-tests <value>`: server mode may ignore test filters.
 

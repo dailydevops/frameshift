@@ -15,6 +15,10 @@ using System.Globalization;
 /// work cannot be told, so a selection that passes is followed by the whole suite. Without a selection, a mutant
 /// runs the whole suite straight away. No test is recorded when that costs more than it can save, see
 /// <see cref="IsRecordingWorthwhile" />.
+/// <para>
+/// A test that does not pass on its own is never selected. What it reaches or kills cannot be told, so as long as
+/// there is one, no selection is complete: a mutant survives only the whole suite.
+/// </para>
 /// </remarks>
 internal sealed class TestSelection
 {
@@ -102,7 +106,7 @@ internal sealed class TestSelection
             var full = new HashSet<int>(lost);
             full.UnionWith(runs.SelectMany(run => run.Outside));
             var selection = Select(ids, full, runs);
-            return (selection, Describe(selection, runs.Count, ids.Length, changing));
+            return (selection, Describe(selection, runs, ids.Length, changing));
         }
         catch (IOException exception)
         {
@@ -121,22 +125,35 @@ internal sealed class TestSelection
         }
     }
 
-    private static string Describe(TestSelection selection, int tests, int mutants, int changing)
+    private static string Describe(TestSelection selection, IReadOnlyList<TestRecord> runs, int mutants, int changing)
     {
         var complete = selection._tests.Values.Count(selected => selected.Complete);
         var message = string.Create(
             CultureInfo.InvariantCulture,
-            $"{tests} test(s) recorded one at a time; {complete} switched mutant(s) run only the "
+            $"{runs.Count} test(s) recorded one at a time; {complete} switched mutant(s) run only the "
                 + $"tests that reach them, {selection._tests.Count - complete} run those first and the full "
                 + $"suite unless one fails, {mutants - selection._tests.Count} run the full suite."
         );
 
-        return changing == 0
-            ? message
-            : string.Create(
+        if (changing > 0)
+        {
+            message += string.Create(
                 CultureInfo.InvariantCulture,
-                $"{message} A test of {changing} method(s) was not found again in a new test host; all their rows run together."
+                $" A test of {changing} method(s) was not found again in a new test host; all their rows run together."
             );
+        }
+
+        var failing = runs.Where(run => !run.Passed).ToList();
+
+        if (failing.Count > 0)
+        {
+            message += string.Create(
+                CultureInfo.InvariantCulture,
+                $" {failing.Count} test(s) do not pass on their own in server mode, for example '{failing[0].Test.Name}'; they are never selected, and no mutant survives without the full suite."
+            );
+        }
+
+        return message;
     }
 
     private static string DescribeCost(int tests, TimeSpan recordingHost, int mutants, TimeSpan suite, int workers) =>
@@ -261,12 +278,13 @@ internal sealed class TestSelection
     private static TestSelection Select(int[] ids, HashSet<int> full, IReadOnlyList<TestRecord> runs)
     {
         var selected = new Dictionary<int, SelectedTests>();
+        var allPass = runs.All(run => run.Passed);
 
         foreach (var id in ids)
         {
             var reaching = runs.Where(run => run.Reached.Contains(id)).ToList();
 
-            var complete = !full.Contains(id);
+            var complete = allPass && !full.Contains(id);
 
             // ponytail: running most of the suite twice costs more than a kill saves; tune the half if measured.
             if (reaching.Count > 0 && (complete || reaching.Count * 2 <= runs.Count))
@@ -274,7 +292,9 @@ internal sealed class TestSelection
                 // Data that differs per host may reach other code per host, so such a method always runs.
                 reaching =
                 [
-                    .. reaching.Union(runs.Where(run => run.Test.DisplayName is null)).OrderBy(run => run.Duration),
+                    .. reaching
+                        .Union(runs.Where(run => run.Passed && run.Test.DisplayName is null))
+                        .OrderBy(run => run.Duration),
                 ];
                 selected.Add(
                     id,
@@ -292,6 +312,7 @@ internal sealed class TestSelection
 
     private sealed record TestRecord(
         TestUnit Test,
+        bool Passed,
         TimeSpan Duration,
         HashSet<int> Reached,
         HashSet<int> Outside,
@@ -341,8 +362,8 @@ internal sealed class TestSelection
 
         /// <summary>
         /// Runs one test without an active mutant in a new host and returns what it reached, or
-        /// <see langword="null" /> when the host does not find it. Throws <see cref="IOException" /> unless it
-        /// passes and is recorded completely.
+        /// <see langword="null" /> when the host does not find it. A test that does not pass reaches nothing that
+        /// could be relied on. Throws <see cref="IOException" /> when a passing test is not recorded completely.
         /// </summary>
         public async Task<TestRecord?> RunAsync(TestUnit test, CancellationToken cancellationToken)
         {
@@ -356,7 +377,7 @@ internal sealed class TestSelection
                 [MutantSchemataBuilder.TestMethodVariableName] = test.Method.Split('(', '`', '<')[0],
             };
             var start = Stopwatch.GetTimestamp();
-            var (duration, host) = await RunHostAsync(
+            var (outcome, host) = await RunHostAsync(
                     environment,
                     async (session, token) =>
                     {
@@ -364,36 +385,46 @@ internal sealed class TestSelection
 
                         if (found.Count == 0)
                         {
-                            return (TimeSpan?)null;
+                            return ((TimeSpan Duration, bool Passed)?)null;
                         }
 
                         var results = await session.RunTestsAsync(found, token).ConfigureAwait(false);
 
                         return results is { } passed && !passed.Any(result => result.Failed)
-                            ? TimeSpan.FromTicks(passed.Sum(result => result.Duration.Ticks))
-                            : throw new IOException($"the test '{test.Name}' does not pass on its own in server mode");
+                            ? (TimeSpan.FromTicks(passed.Sum(result => result.Duration.Ticks)), true)
+                            : (TimeSpan.Zero, false);
                     },
-                    cancellationToken
+                    cancellationToken,
+                    // A host with a failed test exits with an error code.
+                    mayFail: result => result is { Passed: false }
                 )
                 .ConfigureAwait(false);
             var elapsed = Stopwatch.GetElapsedTime(start);
+
+            if (outcome is { Passed: false })
+            {
+                return new TestRecord(test, false, TimeSpan.Zero, [], [], elapsed, host);
+            }
+
             var reached = recording.Read(ExecutionRecording.FilePattern);
             var outside = recording.Read(ExecutionRecording.OutsideFilePattern);
 
             return reached is null || outside is null
                     ? throw new IOException("the record of the reached mutants is incomplete")
-                : duration is { } ran ? new TestRecord(test, ran, reached, outside, elapsed, host)
+                : outcome is { } ran ? new TestRecord(test, true, ran.Duration, reached, outside, elapsed, host)
                 : null;
         }
 
         /// <summary>
         /// Starts a host in a workspace of the recording, lets <paramref name="use" /> talk to it and requires
-        /// it to exit with code <c>0</c>. The time returned is that of the host, without the workspace.
+        /// it to exit with code <c>0</c> unless <paramref name="mayFail" /> says otherwise. The time returned is that
+        /// of the host, without the workspace.
         /// </summary>
         private async Task<(T Result, TimeSpan Elapsed)> RunHostAsync<T>(
             Dictionary<string, string> environment,
             Func<TestServerSession, CancellationToken, Task<T>> use,
-            CancellationToken cancellationToken
+            CancellationToken cancellationToken,
+            Func<T, bool>? mayFail = null
         )
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -422,7 +453,7 @@ internal sealed class TestSelection
                     .ConfigureAwait(false);
                 var result = await use(session, timeout.Token).ConfigureAwait(false);
 
-                return await session.ExitAsync(timeout.Token).ConfigureAwait(false)
+                return await session.ExitAsync(timeout.Token).ConfigureAwait(false) || mayFail?.Invoke(result) == true
                     ? (result, Stopwatch.GetElapsedTime(start))
                     : throw new IOException("a test host in server mode did not exit with code 0");
             }
